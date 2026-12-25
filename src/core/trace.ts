@@ -58,8 +58,9 @@ export interface TargetHit {
   readonly actual: Color | null;
   /**
    * 判定顺序（写 trace 的人必须按这个顺序赋值）：
-   * landed 为空 → none；合成 null → invalid-mix；actual !== required → color-mismatch；否则 matched。
-   * ignoreColor 的 trace 里 matched 只表示"够得着"，它的 TraceResult **不得**进 isSolved（isSolved 要求 assumed==="strict"）。
+   * landed 为空 → none；**ignoreColor 时到此为止判 matched**（光到了就算够得着，叠色一概不管）；
+   * 否则合成 null → invalid-mix；actual !== required → color-mismatch；否则 matched。
+   * ignoreColor 的 TraceResult **不得**进 isSolved（isSolved 要求 assumed==="strict"）。
    */
   readonly reason: "matched" | "none" | "invalid-mix" | "color-mismatch";
   readonly matched: boolean;
