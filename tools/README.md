@@ -30,7 +30,7 @@ const spec: GenSpec = {
   seed: 20261225,           // mulberry32，同种子可复现
 };
 const level = generateLevel(spec);                 // 过全部硬闸的第一关，失败为 null
-const ranked = generateBatch(spec, 6);             // Candidate[]，par 降序、同 par 总步价高者在前；凑不满时返回短数组
+const ranked = generateBatch(spec, 6);             // Candidate[]，par 降序、同 par 摆件多者在前；凑不满时返回短数组
 scoreLevel(level!);                                // { solvable, par, blindPar, colorShortcut, pieces, steps, targets, beams, truncated, reasons }
 ```
 
@@ -42,10 +42,11 @@ scoreLevel(level!);                                // { solvable, par, blindPar,
 - 打分口径：严格 `solve(level, { maxCost: 20 })`、无视颜色 `solve(level, { ignoreColor: true, maxCost: 20 })`；
   `colorShortcut = blind 有解 && (strict 无解 || blindPar < par)`；**任一把尺子撞节点上限（`truncated`）即 fail-closed**，
   截断不许当"无解"或"有捷径"。`reasons` 覆盖截断、无解、par=0、颜色捷径、目标未命中 / 颜色不符 / 混色非法、solution 不可重放。
-  批量去重按布局指纹（grid/walls/sources/targets/fixed/budget），不按 id。
+  批量去重按布局指纹（grid/walls/sources/targets/fixed 含 rotation/passColor/budget），不按 id。
+  同 par 的第二排序键是**摆件数**（`steps` 恒等于 `par`，不能当键）。
 - 实测（`spec` 如上，Windows / Node 24.22.1）：
   - 20 个种子（1000..1019）成功 **20/20**，共 **45.3 ms**（平均 2.3 ms/关）。
-  - `generateBatch(spec, 6)` 耗时 **8.1 ms**，`par / 总步价` 依次为 `4/4, 4/4, 3/3, 3/3, 1/1, 1/1`（wallDensity=0 时）。
+  - `generateBatch(spec, 6)` 耗时 **8.1 ms**，`par / 摆件数` 依次为 `4/2, 4/2, 3/1, 3/1, 1/1, 1/1`（wallDensity=0 时）。
   - 扩展抽样（各 20 种子）：`5×5 wallDensity=0.2` 20/20、`6×6 三镜` 20/20（batch 6 用 186.6 ms）、`7×7 三镜墙 0.1` 20/20。
   - `npx vitest run` 全量 **82 条 0.48 s**（其中 `tests/generate.test.ts` 9 条 ~0.15 s），远低于 25 秒红线。
 
@@ -61,8 +62,8 @@ solve(level, { maxCost: 3, ignoreColor: true });
 - **无解证明实测**（6×6、2 镜 + 1 棱镜 + 1 狭缝预算的不可解关）：
   `maxCost=3` 约 **917 节点 / 33 ms**（剪枝前 68,177 节点 / 667 ms）；
   `maxCost=4` 约 **4,641 节点 / 79 ms**（剪枝前撞 20 万节点上限 / 3.6 s）。
-- 因此生成器请走「**已知解 → 只需证明没有更便宜的**」：构造出一个 K 步解后，用 `maxCost: K - 1` 搜索；
-  搜到解就说明真实 par 更小（丢弃或改标 par），搜不到则 par = K 已证。50 关批量生成按这个口径设计。
+- 因此生成器请走「**已知解 → 只需证明没有更便宜的**」：构造出一个 K 步解后，用 `maxCost: K` 搜索；
+  首个命中就是真 par（若返回 `null` 说明构造光路与 trace 口径不一致，弃掉）；`par > K` 视为矛盾必弃。
 - `truncated` 恒等于 `hitCostLimit || hitNodeLimit`。判「无解是否证出来」只看 **`!solved && !hitNodeLimit`**：
   包括两种情况——`hitCostLimit: true`（≤maxCost 步内已穷尽）与两者皆 false（整个配置空间穷尽，真无解）。
   `hitNodeLimit: true` 时 `solved: false` 不能当"这关无解"用，只能当"没证出来"。

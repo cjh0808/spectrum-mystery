@@ -192,7 +192,13 @@ function layoutKey(level: Level): string {
     walls: cells(level.walls),
     sources: level.sources.map((s) => `${cell(s.cell)}|${String(s.dir)}|${s.color}`).sort(),
     targets: level.targets.map((t) => `${cell(t.cell)}|${t.color}`).sort(),
-    fixed: level.fixedPieces.map((p) => `${cell(p.cell)}|${p.kind}`).sort(),
+    fixed: level.fixedPieces
+      .map((p) => {
+        if (p.kind === "mirror") return `${cell(p.cell)}|mirror|${String(p.rotation)}`;
+        if (p.kind === "slit") return `${cell(p.cell)}|slit|${p.passColor}`;
+        return `${cell(p.cell)}|prism`;
+      })
+      .sort(),
     budget: level.budget,
   });
 }
@@ -263,7 +269,8 @@ export function generateLevel(spec: GenSpec): Level | null {
 }
 
 /**
- * 批量产出通过硬闸的候选，按 par 降序、同 par 总步价高者在前。
+ * 批量产出通过硬闸的候选，按 par 降序、同 par 摆件多者在前。
+ * （`steps` 恒等于 `par`——par 的定义就是最少总步价——所以它不能当第二键。）
  * 注意：凑不满 `count` 时返回**较短的数组**（不静默凑数），调用方必须校验 `length`。
  */
 export function generateBatch(spec: GenSpec, count: number, opts: { maxSeedTries?: number } = {}): Candidate[] {
@@ -282,7 +289,7 @@ export function generateBatch(spec: GenSpec, count: number, opts: { maxSeedTries
   }
   out.sort(
     (a, b) =>
-      (b.score.par ?? 0) - (a.score.par ?? 0) || b.score.steps - a.score.steps,
+      (b.score.par ?? 0) - (a.score.par ?? 0) || b.score.pieces - a.score.pieces,
   );
   return out;
 }

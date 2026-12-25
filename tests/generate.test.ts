@@ -148,8 +148,8 @@ describe("generateBatch(): 生成 + 排序", () => {
     for (let i = 1; i < batch.length; i++) {
       const prev = batch[i - 1]!;
       const cur = batch[i]!;
-      const prevKey = (prev.score.par ?? 0) * 100 + prev.score.steps;
-      const curKey = (cur.score.par ?? 0) * 100 + cur.score.steps;
+      const prevKey = (prev.score.par ?? 0) * 100 + prev.score.pieces;
+      const curKey = (cur.score.par ?? 0) * 100 + cur.score.pieces;
       expect(prevKey).toBeGreaterThanOrEqual(curKey);
       expect(cur.score.reasons).toEqual([]);
     }
