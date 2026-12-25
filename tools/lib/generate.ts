@@ -64,7 +64,7 @@ export interface Candidate {
   readonly score: LevelScore;
 }
 
-const MAX_ATTEMPTS = 200;
+const MAX_ATTEMPTS = 80;
 const MIRROR_PROB = 0.55;
 const PRISM_PROB = 0.18;
 const SLIT_PROB = 0.18;
@@ -245,8 +245,9 @@ function pieceCost(piece: PlacedPiece): number {
 function targetLoci(res: TraceResult, level: Level, occupied: ReadonlySet<string>): { cell: Cell; color: Color }[] {
   const loci: { cell: Cell; color: Color }[] = [];
   for (const beam of res.beams) {
-    if (beam.endReason === "prism" || beam.endReason === "loop" || beam.endReason === "beam-cap") continue;
+    if (beam.endReason === "prism" || beam.endReason === "loop" || beam.endReason === "beam-cap" || beam.endReason === "slit") continue;
     const last = beam.segments[beam.segments.length - 1];
+    if (last === undefined) continue;
     const cell = last?.cells[last.cells.length - 1];
     if (cell === undefined) continue;
     const key = cellKey(cell);
@@ -290,9 +291,11 @@ function passesHardGate(score: LevelScore, spec: GenSpec, level: Level): boolean
   if (score.par < parMin || score.par > parMax) return false;
   if (pieceCount < pieceMin || pieceCount > pieceMax) return false;
   if (score.truncated || score.colorShortcut) return false;
+  // 颜色规则承重闸（`requireColorGate`）：显式开启才执行——它是最贵的一把尺子，
+  // 而第 2~3 章生产脚本会先批量生成、再按 `score.colorRequired` 筛，不必在生成期逐关证明。
+  // 外部复核实测：白光+棱镜关里 29%~71% 存在同价色盲解，生产脚本**必须**开这道闸或按分筛选。
+  if (spec.requireColorGate === true && (score.blindSolved || score.colorTie)) return false;
   if (score.reasons.length > 0) return false;
-  // 颜色规则承重：严格可解，而"颜色机制放行"在已知解代价上界内可解即拒
-  if (spec.requireColorGate === true && score.blindSolved) return false;
   return true;
 }
 
@@ -307,7 +310,10 @@ function buildCandidate(spec: GenSpec): Candidate | null {
   if (maxPieces === 0) return null;
 
   const rng = mulberry32(spec.seed);
+  // 单关总节点预算：个别种子会让"反证 par"的搜索炸到十几秒，宁可放弃这个种子换下一个
+  let spentNodes = 0;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    if (spentNodes > 120_000) return null;
     const walk = randomWalk(rng, spec, maxPieces);
     if (walk === null) continue;
 
@@ -342,12 +348,25 @@ function buildCandidate(spec: GenSpec): Candidate | null {
     if (!constructed.solved) continue;
 
     // 反证 par：在 knownCost 上界内搜索，命中即真 par，且已知存在 ≤ knownCost 的解
-    const r = solve(withTargets, { maxCost: knownCost });
+    const r = solve(withTargets, { maxCost: knownCost, maxNodes: 40_000 });
+    spentNodes += r.nodes;
     if (!r.solved || r.hitNodeLimit || r.par === null || r.moves === null) continue;
     if (r.par === 0 || r.par > knownCost) continue;
 
     const level: Level = { ...withTargets, par: r.par, solution: r.moves };
-    const score = scoreLevel(level, { maxCost: knownCost });
+    // 便宜闸先过：摆件区间不符的候选不必再跑两把尺子
+    const pieceCount = level.solution.filter((m) => m.kind === "place").length;
+    const [pieceMin, pieceMax] = spec.pieceRange ?? [1, spec.maxPieces];
+    if (pieceCount < pieceMin || pieceCount > pieceMax) continue;
+    // 复用这次严格解：scoreLevel 不再重复跑一遍 Dijkstra（par=5 的关一次要 3 万+ 节点）
+    // 色盲尺子只在开了颜色闸时才跑，且收紧到 8k 节点：证不出"颜色承重"就当没证完拒收
+    const score = scoreLevel(level, {
+      maxCost: knownCost,
+      strict: r,
+      blindMaxNodes: 8_000,
+      blind: spec.requireColorGate === true,
+    });
+    if (spec.requireColorGate === true) spentNodes += 8_000;
     if (passesHardGate(score, spec, level)) return { level, score };
   }
   return null;

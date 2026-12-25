@@ -17,7 +17,7 @@ import {
   type PlacedPiece,
   type TraceResult,
 } from "../../src/core/index.ts";
-import { solve } from "./solver.ts";
+import { solve, type SolveResult } from "./solver.ts";
 
 /** 打分求解的步价上界（前 3 章足够；超过即当作不可解拒绝） */
 const SCORE_MAX_COST = 20;
@@ -34,6 +34,8 @@ export interface LevelScore {
   readonly colorShortcut: boolean;
   /** 颜色规则承重：严格可解，而"颜色机制放行"被证成不可解（第 3 章硬闸要的正是这个） */
   readonly colorRequired: boolean;
+  /** 同价色盲解存在（blind.par === par）：颜色没起作用的另一种凑法，属于"装饰关" */
+  readonly colorTie: boolean;
   readonly pieces: number;
   /** solution 的总步价（摆 1 + 每次转 1），同 par 时用于难度排序 */
   readonly steps: number;
@@ -65,17 +67,27 @@ function safeTrace(level: Level, pieces: readonly PlacedPiece[]): TraceResult | 
   }
 }
 
-export function scoreLevel(level: Level, opts: { maxCost?: number } = {}): LevelScore {
+export function scoreLevel(
+  level: Level,
+  opts: { maxCost?: number; strict?: SolveResult; blindMaxNodes?: number; blind?: boolean } = {},
+): LevelScore {
   // 生成器会用「已知解代价」当上界，避免棱镜关在 maxCost=20 上炸开
   const maxCost = Math.min(opts.maxCost ?? SCORE_MAX_COST, SCORE_MAX_COST);
-  const strict = solve(level, { maxCost });
+  // 生成器已经为反证 par 跑过一次严格解：同一 level、同一上界，直接复用，别白跑一遍 Dijkstra
+  const strict = opts.strict ?? solve(level, { maxCost });
   // "颜色规则是否承重"只看**能否用同样或更少的步数绕开颜色**：
   // 所以色盲尺子的上界收到严格解的 par——更高价的色盲解不影响最优性，不算捷径。
   const blindBound = strict.solved && strict.par !== null ? strict.par : maxCost;
-  const blind = solve(level, { ignoreColor: true, maxCost: blindBound });
+  // 生成期色盲尺子可以收紧节点上限：证不出来就当"未证完"拒收（fail-closed），比让单关吃几十秒强
+  // `blind: false` 时干脆不跑（生成器未开颜色闸时省掉这一遍 Dijkstra），相关结论全部置 false + null
+  const blind =
+    opts.blind === false
+      ? ({ solved: false, par: null, moves: null, beams: 0, nodes: 0, hitCostLimit: false, hitNodeLimit: false, truncated: false, assumed: "colorblind" } satisfies SolveResult)
+      : solve(level, { ignoreColor: true, maxCost: blindBound, maxNodes: opts.blindMaxNodes });
   const truncated = strict.hitNodeLimit || blind.hitNodeLimit;
 
   const colorRequired = !truncated && strict.solved && !blind.solved;
+  const colorTie = !truncated && strict.solved && blind.solved && blind.par === strict.par;
 
   // 够得着但颜色不对：strict 无解或 blindPar < par
   const colorShortcut =
@@ -112,6 +124,7 @@ export function scoreLevel(level: Level, opts: { maxCost?: number } = {}): Level
     blindPar: blind.par,
     colorShortcut,
     colorRequired,
+    colorTie,
     blindSolved: blind.solved,
     pieces: level.solution.filter((m) => m.kind === "place").length,
     steps: totalCost(level.solution),

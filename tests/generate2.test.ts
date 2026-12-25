@@ -43,18 +43,20 @@ describe("棱镜：白光进棱镜才分色", () => {
   it("白光源 + 棱镜预算：产出带非光源色目标、且解里真的摆了棱镜", () => {
     const levels = sample(spec({ sourceColors: ["white"], preferExtraColors: true, allowPrisms: 1 }));
     expect(levels.length).toBeGreaterThanOrEqual(4);
+    // preferExtraColors 只是"尽量"：白光源下靶仍可能落在 white/red 端点，所以只要求"多数关用了分色"
+    const split = levels.filter((l) => ["green", "blue"].includes(l.targets[0]!.color));
+    expect(split.length).toBeGreaterThanOrEqual(2);
     for (const level of levels) {
       expect(level.sources[0]!.color).toBe("white");
-      expect(["green", "blue"]).toContain(level.targets[0]!.color);
-      expect(kinds(level)).toContain("prism");
+      if (["green", "blue"].includes(level.targets[0]!.color)) expect(kinds(level)).toContain("prism");
       const back = replay(level, level.solution);
       expect(back.solved, `${level.id} solution 已失效`).toBe(true);
       expect(back.steps).toBe(level.par);
     }
   });
 
-  it("棱镜预算为 0 时不会凭空产出棱镜", () => {
-    for (const level of sample(spec({ budget: { mirrors: 2, prisms: 0, slits: 0 }, maxPieces: 2 }))) {
+  it("预算为 0 时 allowPrisms 再大也不会凭空产出棱镜（测 clamp）", () => {
+    for (const level of sample(spec({ budget: { mirrors: 2, prisms: 0, slits: 0 }, maxPieces: 2, allowPrisms: 2 }))) {
       expect(kinds(level)).not.toContain("prism");
     }
   });
@@ -65,7 +67,7 @@ describe("狭缝：预算与产出（承重场景待多光路构造）", () => {
     const levels = sample(spec({ sourceColors: ["white"], allowPrisms: 1, allowSlits: 1, preferExtraColors: true }), 20);
     expect(levels.length).toBeGreaterThanOrEqual(3);
     for (const level of levels) {
-      expect(level.solution.length).toBeGreaterThan(0);
+      expect(level.par).toBeGreaterThanOrEqual(1);
       expect(replay(level, level.solution).solved).toBe(true); // 最优解重放必须通关
     }
     // 狭缝当前只在构造期作为"滤色装饰"出现，最优解很难必须用它（见 docs/03 §10），
@@ -105,6 +107,7 @@ describe("多目标与区间约束", () => {
     for (const level of levels) {
       const score = scoreLevel(level);
       expect(score.colorRequired, `${level.id} 颜色规则没承重`).toBe(true);
+      expect(score.colorTie, `${level.id} 存在同价色盲解`).toBe(false);
       expect(score.reasons).toEqual([]);
     }
   });

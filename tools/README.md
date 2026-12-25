@@ -37,11 +37,14 @@ const spec: GenSpec = {
   // preferExtraColors?: bool    靶优先选非光源色（第 2 章：白进棱镜出绿/蓝）
   // distinctTargetColors?: bool 多目标颜色互不相同
   // requireColorGate?: bool     硬闸：颜色机制放行后（≤ par 步）必须不可解
+  //                             （最贵的一把尺子，默认关；第 2~3 章生产脚本必须开或按 score.colorRequired 筛）
 };
 const level = generateLevel(spec);                 // 过全部硬闸的第一关，失败为 null
 const ranked = generateBatch(spec, 6);             // Candidate[]，par 降序、同 par 摆件多者在前；凑不满时返回短数组
 scoreLevel(level!);                                // 默认上界 SCORE_MAX_COST=20
 scoreLevel(level!, { maxCost: 6 });                // 生成器用已知解代价当上界，棱镜关不炸
+scoreLevel(level!, { strict: solveResult });       // 复用已有严格解，别重复跑 Dijkstra
+scoreLevel(level!, { blind: false });              // 生成期没开颜色闸时跳过色盲尺子
 ```
 
 - 构造：随机游走先造一条合法光路（沿途以 0.55 概率摆转向镜、0.18 棱镜、0.18 狭缝），
@@ -52,6 +55,7 @@ scoreLevel(level!, { maxCost: 6 });                // 生成器用已知解代�
   再要求 `par >= 1`、未截断、`scoreLevel().reasons` 为空。
 - 打分口径：严格 `solve(level, { maxCost })`、无视颜色 `solve(level, { ignoreColor: true, maxCost: par })`
   （上界收到严格解的 par：只回答"能否用 ≤ par 步绕开颜色"，更高价的色盲解不算捷径，见 docs/03 §10.4）；
+  `colorTie = blind.solved && blind.par === par`（同价色盲解 = 装饰关）。
   `colorShortcut = blind 有解 && (strict 无解 || blindPar < par)`；**任一把尺子撞节点上限（`truncated`）即 fail-closed**，
   截断不许当"无解"或"有捷径"。`reasons` 覆盖截断、无解、par=0、颜色捷径、目标未命中 / 颜色不符 / 混色非法、solution 不可重放。
   批量去重按布局指纹（grid/walls/sources/targets/fixed 含 rotation/passColor/budget），不按 id。
@@ -63,6 +67,9 @@ scoreLevel(level!, { maxCost: 6 });                // 生成器用已知解代�
   - `npx vitest run` 全量 **89 条 2.58 s**（其中 `tests/generate2.test.ts` 7 条 ~2.3 s，棱镜关的色盲尺子最贵），远低于 25 秒红线。
   - v2 抽样（`tests/generate2.test.ts`）：白光+棱镜关 12 种子出 ≥4 关、双目标 ≥2 关、`requireColorGate` ≥2 关，全部重放通关。
   - 已知薄弱：狭缝目前很难进最优解（构造器单光路，见 docs/03 §10.3）。
+  - 时间闸（2026-12-25 外部复核后加）：`MAX_ATTEMPTS=80`、反证 `maxNodes=40_000`、单关节点预算 `120_000`、
+    色盲尺子 `maxNodes=8_000`；7×7 三靶棱镜关实测中位 ~25 ms、最坏 ~9.6 s（个别种子）。
+  - `targetLoci()` 跳过 `prism/slit/loop/beam-cap`，并对空 `segments` 兜底（防 `budget` 束空指针）。
 
 ## 求解器的用法边界（实测数据，别按理想速度估）
 
