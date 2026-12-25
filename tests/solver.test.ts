@@ -171,6 +171,28 @@ describe("solve(): 上限与剪枝", () => {
     expect(r.hitCostLimit).toBe(false);
   });
 
+  it("节点上限撞上、但队列里只剩超价边界节点 → 仍算完整的有界证明", () => {
+    // maxCost 压到 0：首步摆放就超价，队列里留下的全是 cost > maxCost 的边界节点；
+    // 此时撞 maxNodes 不该报 hitNodeLimit，应报 hitCostLimit（≤0 步内已穷尽）。
+    const level = base({ targets: [{ cell: cell(2, 2), color: "red" }] });
+    const r = solve(level, { maxCost: 0, maxNodes: 1 });
+    expect(r.solved).toBe(false);
+    expect(r.hitCostLimit).toBe(true);
+    expect(r.hitNodeLimit).toBe(false);
+    expect(r.truncated).toBe(true);
+  });
+
+  it("已找到解但途中剪过超价分支：解仍有效，truncated 如实为 true", () => {
+    // 转弯镜关 par 3，maxCost 恰好 3：搜索中仍有 4 步的摆放被剪。
+    const level = base({ targets: [{ cell: cell(2, 2), color: "red" }] });
+    const r = solve(level, { maxCost: 3 });
+    expect(r.solved).toBe(true);
+    expect(r.par).toBe(3);
+    expect(r.hitNodeLimit).toBe(false);
+    expect(r.truncated).toBe(r.hitCostLimit);
+    expect(replay(level, r.moves!).solved).toBe(true);
+  });
+
   it("有解时 par 是最小的：能 1 步的关不会给 2 步", () => {
     const level = base({ targets: [{ cell: cell(2, 0), color: "red" }] });
     const r = solve(level, { maxCost: 6 });
