@@ -76,4 +76,8 @@ npm run preview    # http://127.0.0.1:5311 预览构建产物
 - 2026-12-25：骨架搭好（Vite + TS + Canvas 2D，判定留空）。
 - 2026-12-25：**双渠道骨架评审 → 修订 v1**。评审结论 `needs_revision`，已按结论改掉：合法动作空间下沉到 `src/core/move.ts`（游戏与求解器共用 `legalMoves/applyMove/stepCost`）、镜面朝向统一成 `Rotation` 整数 + `MIRROR_ORDER`、`PlacedPiece` 改成判别联合（狭缝带 `passColor`、棱镜不可转）、`Level` 加 `rulesetVersion / solution / fixedPieces`、`Beam` 改分段结构、`trace()` 加 `{maxBounces, ignoreColor}`、新增 `tsconfig.core.json` + 纯度测试 + `npm run check:node`。
 - 2026-12-25：**二轮互审 → 修订 v2**（ruleset 2026-12-25.2）。两渠道都判 `needs_revision`，共 4 条 high 以上：①镜面 90° 循环几何不成立 → 改 45°（`MIRROR_ORDER` 换成 `/ — \ |`）②`applyMove` 只闸配额、不闸位置/存在性 → 补齐并让非法动作 throw ③`hits.actual` 分不清"没光到"与"颜色错"、白光源永远打不中白目标 → 加 `landed/reason`，叠色单色返回自身 ④`Level.solution` 存终局布局推不出步数 → 改 `Move[]`。同时拍板：棱镜对任何颜色都扇出三原色、打墙吸收作废、光源格可穿过。
-- 下一步：填肉从 `src/core/trace.ts` 开始（先读 `docs/03_判定契约.md`）。
+- 2026-12-25：**trace 落地**（规则 `2026-12-25.3`，`a296f86`）→ 四轮外部评审收口，`79e1bbc`/`e13d84f`。
+- 2026-12-25：**求解器（成本有界 Dijkstra + 光束格剪枝）+ 生成器 v1（红光镜面关）+ 打分器双尺子**（`cd59bea`/`550bcac`）。
+- 2026-12-25：**生成器 v2**：白光进棱镜（第 2 章）、多目标异色、parRange/pieceRange 设计意图区间、
+  `requireColorGate`（颜色机制放行后必须无解）；狭缝预算已支持但"必须用狭缝"的关待多光路构造（docs/03 §10.3）。
+- 下一步：拿厂商模型清单 + API 写 `docs/模型分配表.md`，然后按 `docs/01_50关难度曲线草案.md` 生产 50 关。

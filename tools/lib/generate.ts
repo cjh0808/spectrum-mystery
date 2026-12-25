@@ -2,8 +2,11 @@
  * 关卡生成器（Node 侧）：「随机游走 + 反证 par」。
  *
  * 不用"随机撒片子再求 par"（命中率太低）：先用确定性 PRNG 走出一条合法光路，
- * 把靶放在光路上，再用成本有界求解器证明没有更便宜的解，最后过 scoreLevel 的硬闸。
+ * 把靶放在**光束终止格**上，再用成本有界求解器证明没有更便宜的解，最后过硬闸。
  * 于是 par 是被证过的真值，而不是手填的估计。
+ *
+ * v2（2026-12-25）扩展：棱镜（白→RGB 分叉）、狭缝（按色放行）、多目标、彩色目标、
+ * par/摆件区间约束、`requireColorGate`（忽略颜色必须不可解）。v1 的调用方式完全不变。
  */
 
 import {
@@ -15,13 +18,16 @@ import {
   trace,
   type Budget,
   type Cell,
+  type Color,
   type Dir,
   type GridSize,
   type Level,
   type LightSource,
-  type MirrorPiece,
+  type PlacedPiece,
+  type PrimaryColor,
   type Rotation,
   type Target,
+  type TraceResult,
 } from "../../src/core/index.ts";
 import { scoreLevel, type LevelScore } from "./score.ts";
 import { solve } from "./solver.ts";
@@ -34,6 +40,23 @@ export interface GenSpec {
   readonly targetCount?: number;
   readonly wallDensity?: number;
   readonly seed: number;
+
+  /** 光源颜色池，默认 ["red"]；["white"] 用来出"进棱镜才分色"的关 */
+  readonly sourceColors?: readonly Color[];
+  /** par 允许区间，默认 [1, 20] */
+  readonly parRange?: readonly [number, number];
+  /** 摆件个数允许区间，默认 [1, maxPieces] */
+  readonly pieceRange?: readonly [number, number];
+  /** 构造时最多允许摆几个棱镜（受 budget.prisms 限制），默认 0 */
+  readonly allowPrisms?: number;
+  /** 构造时最多允许摆几个狭缝（受 budget.slits 限制），默认 0 */
+  readonly allowSlits?: number;
+  /** 目标颜色优先取「光源色之外」（逼玩家真的用棱镜），默认 false */
+  readonly preferExtraColors?: boolean;
+  /** 多目标时必须颜色互不相同，默认 false */
+  readonly distinctTargetColors?: boolean;
+  /** 硬闸：忽略颜色规则必须**证明**不可解（颜色规则承重），默认 false */
+  readonly requireColorGate?: boolean;
 }
 
 export interface Candidate {
@@ -43,11 +66,18 @@ export interface Candidate {
 
 const MAX_ATTEMPTS = 200;
 const MIRROR_PROB = 0.55;
+const PRISM_PROB = 0.18;
+const SLIT_PROB = 0.18;
 const EARLY_STOP_PROB = 0.08;
-/** 超出这个步价就当不可解 reject（与 scoreLevel 口径一致） */
+/** 超出这个步价就当不可解 reject */
 const MAX_PAR = 20;
 
-/** 10 行确定性 PRNG（mulberry32），禁用 Math.random */
+const cellKey = (c: Cell): string => `${c.x},${c.y}`;
+const visitKey = (c: Cell, dir: Dir): string => `${c.x},${c.y},${dir}`;
+const isPrimary = (c: Color): c is PrimaryColor => c === "red" || c === "green" || c === "blue";
+/** 狭缝初始放行红，换色走 rotate：红=0 转、绿=1 转、蓝=2 转 */
+const slitRotations = (pass: PrimaryColor): number => (pass === "red" ? 0 : pass === "green" ? 1 : 2);
+
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -59,37 +89,25 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-const cellKey = (c: Cell): string => `${c.x},${c.y}`;
-const visitKey = (c: Cell, dir: Dir): string => `${c.x},${c.y},${dir}`;
-
 function pick<T>(rng: () => number, items: readonly T[]): T {
-  return items[Math.floor(rng() * items.length)]!;
+  const item = items[Math.floor(rng() * items.length)];
+  if (item === undefined) throw new Error("pick() 收到空数组");
+  return item;
 }
 
-/** 从四条边随机取一格，方向朝内；v1 只用红光 */
-function randomSource(rng: () => number, grid: GridSize): LightSource {
+/** 从四条边随机取一格，方向朝内 */
+function randomSource(rng: () => number, grid: GridSize, color: Color): LightSource {
   const side = Math.floor(rng() * 4);
-  let cell: Cell;
-  let dir: Dir;
   switch (side) {
-    case 0: // 西边朝东
-      cell = { x: 0, y: Math.floor(rng() * grid.h) };
-      dir = 0;
-      break;
-    case 1: // 东边朝西
-      cell = { x: grid.w - 1, y: Math.floor(rng() * grid.h) };
-      dir = 2;
-      break;
-    case 2: // 北边朝南
-      cell = { x: Math.floor(rng() * grid.w), y: 0 };
-      dir = 1;
-      break;
-    default: // 南边朝北
-      cell = { x: Math.floor(rng() * grid.w), y: grid.h - 1 };
-      dir = 3;
-      break;
+    case 0:
+      return { cell: { x: 0, y: Math.floor(rng() * grid.h) }, dir: 0, color };
+    case 1:
+      return { cell: { x: grid.w - 1, y: Math.floor(rng() * grid.h) }, dir: 2, color };
+    case 2:
+      return { cell: { x: Math.floor(rng() * grid.w), y: 0 }, dir: 1, color };
+    default:
+      return { cell: { x: Math.floor(rng() * grid.w), y: grid.h - 1 }, dir: 3, color };
   }
-  return { cell, dir, color: "red" };
 }
 
 /** 随机挑一个能真正转向的镜面档位（平/竖镜与光束平行时穿过，不算转向） */
@@ -103,42 +121,74 @@ function pickTurningRotation(rng: () => number, dir: Dir): Rotation {
 
 interface Walk {
   readonly source: LightSource;
-  readonly path: readonly { readonly cell: Cell; readonly dir: Dir }[];
-  readonly pieces: readonly MirrorPiece[];
+  readonly path: readonly Cell[];
+  readonly pieces: readonly PlacedPiece[];
 }
 
-/** 走一条合法光路：撞出界/环/已有物件即止，沿途按概率摆可转向的镜子 */
+type PlacedMirror = Extract<PlacedPiece, { kind: "mirror" }>;
+type PlacedPrism = Extract<PlacedPiece, { kind: "prism" }>;
+type PlacedSlit = Extract<PlacedPiece, { kind: "slit" }>;
+
+/** 走一条合法光路：撞出界/环/已有物件即止，沿途按概率摆可转向的镜子 / 棱镜 / 狭缝 */
 function randomWalk(rng: () => number, spec: GenSpec, maxPieces: number): Walk | null {
   const { w, h } = spec.grid;
-  const source = randomSource(rng, spec.grid);
-  const path: { cell: Cell; dir: Dir }[] = [];
-  const pieces: MirrorPiece[] = [];
-  const mirrorCells = new Set<string>();
+  const sourceColors = spec.sourceColors ?? ["red"];
+  const source = randomSource(rng, spec.grid, pick(rng, sourceColors));
+  const allowPrisms = Math.min(spec.allowPrisms ?? 0, spec.budget.prisms);
+  const allowSlits = Math.min(spec.allowSlits ?? 0, spec.budget.slits);
+
+  const path: Cell[] = [];
+  const pieces: PlacedPiece[] = [];
+  const occupied = new Set<string>();
   const visited = new Set<string>([visitKey(source.cell, source.dir)]);
   let pos: Cell = source.cell;
   let dir: Dir = source.dir;
+  let color: Color = source.color;
+  let prisms = 0;
+  let slits = 0;
 
   for (let step = 0; step <= w * h * 4; step++) {
     const [dx, dy] = DIR_VECTOR[dir];
     const next: Cell = { x: pos.x + dx, y: pos.y + dy };
     if (next.x < 0 || next.y < 0 || next.x >= w || next.y >= h) break;
     const nk = cellKey(next);
-    if (mirrorCells.has(nk) || visited.has(visitKey(next, dir))) break;
+    if (occupied.has(nk) || visited.has(visitKey(next, dir))) break;
 
     visited.add(visitKey(next, dir));
-    path.push({ cell: next, dir });
+    path.push(next);
     pos = next;
 
-    if (
-      pieces.length < maxPieces &&
-      nk !== cellKey(source.cell) &&
-      rng() < MIRROR_PROB
-    ) {
+    if (pieces.length >= maxPieces || nk === cellKey(source.cell)) continue;
+
+    const roll = rng();
+    const canPrism = prisms < allowPrisms && roll < PRISM_PROB;
+    const canSlit = !canPrism && slits < allowSlits && isPrimary(color) && roll < PRISM_PROB + SLIT_PROB;
+
+    if (canSlit && isPrimary(color)) {
+      const slit: PlacedSlit = { kind: "slit", cell: next, passColor: color };
+      pieces.push(slit);
+      occupied.add(nk);
+      slits++;
+      continue;
+    }
+
+    if (canPrism) {
+      const prism: PlacedPrism = { kind: "prism", cell: next };
+      pieces.push(prism);
+      occupied.add(nk);
+      prisms++;
+      // 棱镜不吃 rotation：红直行，绿/蓝两束从侧向射出（靶可以落在侧束端点）
+      color = "red";
+      continue;
+    }
+
+    if (roll < MIRROR_PROB && pieces.length < maxPieces) {
       const rotation = pickTurningRotation(rng, dir);
       const newDir = reflect(dir, orientOf(rotation));
       if (newDir === null || newDir === dir) break;
-      pieces.push({ kind: "mirror", cell: next, rotation });
-      mirrorCells.add(nk);
+      const mirror: PlacedMirror = { kind: "mirror", cell: next, rotation };
+      pieces.push(mirror);
+      occupied.add(nk);
       visited.add(visitKey(next, newDir));
       dir = newDir;
     }
@@ -152,15 +202,19 @@ function randomWalk(rng: () => number, spec: GenSpec, maxPieces: number): Walk |
 function randomWalls(
   rng: () => number,
   spec: GenSpec,
-  path: readonly { readonly cell: Cell; readonly dir: Dir }[],
+  path: readonly Cell[],
   source: LightSource,
-  target: Target,
-  pieces: readonly MirrorPiece[],
+  targets: readonly Target[],
+  pieces: readonly PlacedPiece[],
 ): Cell[] {
   const density = spec.wallDensity ?? 0;
   if (density <= 0) return [];
-  const onPath = new Set(path.map((p) => cellKey(p.cell)));
-  const reserved = new Set([...onPath, cellKey(source.cell), cellKey(target.cell), ...pieces.map((p) => cellKey(p.cell))]);
+  const reserved = new Set<string>([
+    ...path.map(cellKey),
+    cellKey(source.cell),
+    ...targets.map((t) => cellKey(t.cell)),
+    ...pieces.map((p) => cellKey(p.cell)),
+  ]);
   const walls: Cell[] = [];
   for (let y = 0; y < spec.grid.h; y++) {
     for (let x = 0; x < spec.grid.w; x++) {
@@ -172,45 +226,84 @@ function randomWalls(
   return walls;
 }
 
-function passesHardGate(score: LevelScore): boolean {
-  return (
-    !score.truncated &&
-    score.solvable &&
-    score.par !== null &&
-    score.par >= 1 &&
-    !score.colorShortcut &&
-    score.reasons.length === 0
-  );
+/** 摆件总步价：摆 1 + 转 rotation（镜面按 rotation、狭缝按换色次数、棱镜 0） */
+function pieceCost(piece: PlacedPiece): number {
+  switch (piece.kind) {
+    case "mirror":
+      return 1 + piece.rotation;
+    case "slit":
+      return 1 + slitRotations(piece.passColor);
+    case "prism":
+      return 1;
+  }
 }
 
-/** 布局指纹：同布局不同种子/序号必须判为同一关（去重靠它，不靠 id） */
-function layoutKey(level: Level): string {
-  const cell = (c: Cell): string => `${String(c.x)},${String(c.y)}`;
-  const cells = (list: readonly Cell[]): string[] => list.map(cell).sort();
-  return JSON.stringify({
-    grid: level.grid,
-    walls: cells(level.walls),
-    sources: level.sources.map((s) => `${cell(s.cell)}|${String(s.dir)}|${s.color}`).sort(),
-    targets: level.targets.map((t) => `${cell(t.cell)}|${t.color}`).sort(),
-    fixed: level.fixedPieces
-      .map((p) => {
-        if (p.kind === "mirror") return `${cell(p.cell)}|mirror|${String(p.rotation)}`;
-        if (p.kind === "slit") return `${cell(p.cell)}|slit|${p.passColor}`;
-        return `${cell(p.cell)}|prism`;
-      })
-      .sort(),
-    budget: level.budget,
-  });
+/**
+ * 光束终止格：光束在墙/出界/目标处终止时，最后一个"格"就是靶的最佳落点
+ * （靶吸光，放终点不会改下游）。进棱镜的束不算终止（后面还有三束子光），要跳过。
+ */
+function targetLoci(res: TraceResult, level: Level, occupied: ReadonlySet<string>): { cell: Cell; color: Color }[] {
+  const loci: { cell: Cell; color: Color }[] = [];
+  for (const beam of res.beams) {
+    if (beam.endReason === "prism" || beam.endReason === "loop" || beam.endReason === "beam-cap") continue;
+    const last = beam.segments[beam.segments.length - 1];
+    const cell = last?.cells[last.cells.length - 1];
+    if (cell === undefined) continue;
+    const key = cellKey(cell);
+    if (occupied.has(key)) continue;
+    if (cell.x < 0 || cell.y < 0 || cell.x >= level.grid.w || cell.y >= level.grid.h) continue;
+    if (loci.some((l) => cellKey(l.cell) === key)) continue;
+    loci.push({ cell, color: beam.color });
+  }
+  return loci;
+}
+
+function chooseTargets(
+  rng: () => number,
+  loci: readonly { cell: Cell; color: Color }[],
+  spec: GenSpec,
+  count: number,
+): Target[] | null {
+  const sourceColors = spec.sourceColors ?? ["red"];
+  const prefer = spec.preferExtraColors === true;
+  const pool = loci.filter((l) => (prefer ? !sourceColors.includes(l.color) : true));
+  if (pool.length < count) return null;
+  const targets: Target[] = [];
+  const usedColors = new Set<Color>();
+  const shuffled = [...pool].sort(() => rng() - 0.5);
+  for (const locus of shuffled) {
+    if (targets.length >= count) break;
+    if (targets.some((t) => cellKey(t.cell) === cellKey(locus.cell))) continue;
+    if (spec.distinctTargetColors === true && usedColors.has(locus.color)) continue;
+    targets.push({ cell: locus.cell, color: locus.color });
+    usedColors.add(locus.color);
+  }
+  return targets.length === count ? targets : null;
+}
+
+function passesHardGate(score: LevelScore, spec: GenSpec, level: Level): boolean {
+  const [parMin, parMax] = spec.parRange ?? [1, MAX_PAR];
+  const [pieceMin, pieceMax] = spec.pieceRange ?? [1, spec.maxPieces];
+  // 摆件数数"解里摆了几个"，不数构造时的游走件数——求解器可能用更少的件更便宜地解开
+  const pieceCount = level.solution.filter((m) => m.kind === "place").length;
+  if (!score.solvable || score.par === null) return false;
+  if (score.par < parMin || score.par > parMax) return false;
+  if (pieceCount < pieceMin || pieceCount > pieceMax) return false;
+  if (score.truncated || score.colorShortcut) return false;
+  if (score.reasons.length > 0) return false;
+  // 颜色规则承重：严格可解，而"颜色机制放行"在已知解代价上界内可解即拒
+  if (spec.requireColorGate === true && score.blindSolved) return false;
+  return true;
 }
 
 /** 构造 + 反证 par + 打分，返回带分数的候选（失败返回 null） */
 function buildCandidate(spec: GenSpec): Candidate | null {
   const targetCount = spec.targetCount ?? 1;
-  if (targetCount !== 1) throw new Error(`v1 只支持 1 个目标，收到 ${String(targetCount)}`);
+  if (targetCount < 1 || targetCount > 3) throw new Error(`v2 只支持 1~3 个目标，收到 ${String(targetCount)}`);
   if (spec.grid.w > MAX_GRID || spec.grid.h > MAX_GRID || spec.grid.w < 2 || spec.grid.h < 2) {
     throw new Error(`网格必须在 2..${String(MAX_GRID)} 内`);
   }
-  const maxPieces = Math.max(0, Math.min(spec.maxPieces, spec.budget.mirrors));
+  const maxPieces = Math.max(0, Math.min(spec.maxPieces, spec.budget.mirrors + spec.budget.prisms + spec.budget.slits));
   if (maxPieces === 0) return null;
 
   const rng = mulberry32(spec.seed);
@@ -218,48 +311,44 @@ function buildCandidate(spec: GenSpec): Candidate | null {
     const walk = randomWalk(rng, spec, maxPieces);
     if (walk === null) continue;
 
-    // 目标从 path 下标 ≥ 2、无摆件、非光源的格子里随机挑；v1 全红光
-    const candidates = walk.path
-      .map((entry, index) => ({ entry, index }))
-      .filter(
-        ({ entry, index }) =>
-          index >= 2 &&
-          !walk.pieces.some((p) => cellKey(p.cell) === cellKey(entry.cell)) &&
-          cellKey(entry.cell) !== cellKey(walk.source.cell),
-      );
-    if (candidates.length === 0) continue;
-    const target: Target = { cell: pick(rng, candidates).entry.cell, color: "red" };
-
-    const walls = randomWalls(rng, spec, walk.path, walk.source, target, walk.pieces);
     const draft: Level = {
       id: `gen-c${String(spec.chapter)}-${String(spec.seed)}-${String(attempt)}`,
       chapter: spec.chapter,
       title: `光谱迷踪 · 生成关 ${String(spec.seed)}`,
       rulesetVersion: RULESET_VERSION,
       grid: spec.grid,
-      walls,
+      walls: [],
       sources: [walk.source],
-      targets: [target],
+      targets: [],
       fixedPieces: [],
       budget: spec.budget,
       par: 0,
       solution: [],
     };
 
-    // 构造代价 = Σ(1 摆 + rotation 次转)，先核一遍构造光路与 trace 同口径
-    const knownCost = walk.pieces.reduce((sum, p) => sum + 1 + p.rotation, 0);
+    // 先追一遍无靶布局，拿"光束终止格"当候选靶位
+    const bare = trace(draft, walk.pieces);
+    const occupied = new Set<string>([...walk.pieces.map((p) => cellKey(p.cell)), cellKey(walk.source.cell)]);
+    const loci = targetLoci(bare, draft, occupied);
+    const targets = chooseTargets(rng, loci, spec, targetCount);
+    if (targets === null) continue;
+
+    const walls = randomWalls(rng, spec, walk.path, walk.source, targets, walk.pieces);
+    const withTargets: Level = { ...draft, walls, targets };
+
+    const knownCost = walk.pieces.reduce((sum, p) => sum + pieceCost(p), 0);
     if (knownCost > MAX_PAR) continue;
-    const constructed = trace(draft, walk.pieces);
-    if (!constructed.hits[0]?.matched) continue;
+    const constructed = trace(withTargets, walk.pieces);
+    if (!constructed.solved) continue;
 
     // 反证 par：在 knownCost 上界内搜索，命中即真 par，且已知存在 ≤ knownCost 的解
-    const r = solve(draft, { maxCost: knownCost });
+    const r = solve(withTargets, { maxCost: knownCost });
     if (!r.solved || r.hitNodeLimit || r.par === null || r.moves === null) continue;
     if (r.par === 0 || r.par > knownCost) continue;
 
-    const level: Level = { ...draft, par: r.par, solution: r.moves };
-    const score = scoreLevel(level);
-    if (passesHardGate(score)) return { level, score };
+    const level: Level = { ...withTargets, par: r.par, solution: r.moves };
+    const score = scoreLevel(level, { maxCost: knownCost });
+    if (passesHardGate(score, spec, level)) return { level, score };
   }
   return null;
 }
@@ -287,9 +376,26 @@ export function generateBatch(spec: GenSpec, count: number, opts: { maxSeedTries
     seen.add(key);
     out.push(candidate);
   }
-  out.sort(
-    (a, b) =>
-      (b.score.par ?? 0) - (a.score.par ?? 0) || b.score.pieces - a.score.pieces,
-  );
+  out.sort((a, b) => (b.score.par ?? 0) - (a.score.par ?? 0) || b.score.pieces - a.score.pieces);
   return out;
+}
+
+/** 布局指纹：同布局不同种子/序号必须判为同一关（去重靠它，不靠 id） */
+function layoutKey(level: Level): string {
+  const cell = (c: Cell): string => `${String(c.x)},${String(c.y)}`;
+  const cells = (list: readonly Cell[]): string[] => list.map(cell).sort();
+  return JSON.stringify({
+    grid: level.grid,
+    walls: cells(level.walls),
+    sources: level.sources.map((s) => `${cell(s.cell)}|${String(s.dir)}|${s.color}`).sort(),
+    targets: level.targets.map((t) => `${cell(t.cell)}|${t.color}`).sort(),
+    fixed: level.fixedPieces
+      .map((p) => {
+        if (p.kind === "mirror") return `${cell(p.cell)}|mirror|${String(p.rotation)}`;
+        if (p.kind === "slit") return `${cell(p.cell)}|slit|${p.passColor}`;
+        return `${cell(p.cell)}|prism`;
+      })
+      .sort(),
+    budget: level.budget,
+  });
 }

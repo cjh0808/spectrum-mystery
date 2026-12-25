@@ -32,6 +32,8 @@ export interface LevelScore {
    * 只能当上界探测（真捷径），不是反证；任何截断都 fail-closed（见 `truncated`）。
    */
   readonly colorShortcut: boolean;
+  /** 颜色规则承重：严格可解，而"颜色机制放行"被证成不可解（第 3 章硬闸要的正是这个） */
+  readonly colorRequired: boolean;
   readonly pieces: number;
   /** solution 的总步价（摆 1 + 每次转 1），同 par 时用于难度排序 */
   readonly steps: number;
@@ -39,6 +41,8 @@ export interface LevelScore {
   readonly beams: number;
   /** 任一把尺子撞了节点上限 ⇒ 结论"未证完"，一律不进候选 */
   readonly truncated: boolean;
+  /** "颜色机制放行"尺子是否可解（第 3 章硬闸要看它是不是 false） */
+  readonly blindSolved: boolean;
   readonly reasons: readonly string[];
 }
 
@@ -61,10 +65,17 @@ function safeTrace(level: Level, pieces: readonly PlacedPiece[]): TraceResult | 
   }
 }
 
-export function scoreLevel(level: Level): LevelScore {
-  const strict = solve(level, { maxCost: SCORE_MAX_COST });
-  const blind = solve(level, { ignoreColor: true, maxCost: SCORE_MAX_COST });
+export function scoreLevel(level: Level, opts: { maxCost?: number } = {}): LevelScore {
+  // 生成器会用「已知解代价」当上界，避免棱镜关在 maxCost=20 上炸开
+  const maxCost = Math.min(opts.maxCost ?? SCORE_MAX_COST, SCORE_MAX_COST);
+  const strict = solve(level, { maxCost });
+  // "颜色规则是否承重"只看**能否用同样或更少的步数绕开颜色**：
+  // 所以色盲尺子的上界收到严格解的 par——更高价的色盲解不影响最优性，不算捷径。
+  const blindBound = strict.solved && strict.par !== null ? strict.par : maxCost;
+  const blind = solve(level, { ignoreColor: true, maxCost: blindBound });
   const truncated = strict.hitNodeLimit || blind.hitNodeLimit;
+
+  const colorRequired = !truncated && strict.solved && !blind.solved;
 
   // 够得着但颜色不对：strict 无解或 blindPar < par
   const colorShortcut =
@@ -100,6 +111,8 @@ export function scoreLevel(level: Level): LevelScore {
     par: strict.par,
     blindPar: blind.par,
     colorShortcut,
+    colorRequired,
+    blindSolved: blind.solved,
     pieces: level.solution.filter((m) => m.kind === "place").length,
     steps: totalCost(level.solution),
     targets: level.targets.length,

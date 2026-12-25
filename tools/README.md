@@ -6,7 +6,7 @@
 |---|---|---|
 | `lib/solver.ts` | 成本有界 Dijkstra 求解器（光束格剪枝）：算 par、验有解、跑第二把尺子 | 已实现（`tests/solver.test.ts` 16 条） |
 | `lib/score.ts` | 严格/无视颜色两把尺子打分 + 硬闸拒绝理由 | 已实现（`tests/generate.test.ts` 覆盖） |
-| `lib/generate.ts` | 随机游走造合法光路 + 反证 par + 硬闸筛选 + 难度降序 | 已实现（v1 红光/单靶/镜面） |
+| `lib/generate.ts` | 随机游走造合法光路 + 反证 par + 硬闸筛选 + 难度降序 | 已实现（v2：棱镜/狭缝/多目标/区间）+ v1 行为兼容 |
 | `generate.ts` | 根 CLI 骨架（参数解析） | 未实现 |
 | `score.ts` | 根 CLI 骨架（`--selftest` 冒烟） | 未实现 |
 
@@ -25,21 +25,33 @@ const spec: GenSpec = {
   grid: { w: 5, h: 5 },
   budget: { mirrors: 2, prisms: 0, slits: 0 },
   maxPieces: 2,
-  targetCount: 1,          // v1 只支持 1
+  targetCount: 1,          // 1..3
   wallDensity: 0,           // 0..1，默认 0
   seed: 20261225,           // mulberry32，同种子可复现
+  // v2 旋钮（全部可选，缺省即 v1 行为）：
+  // sourceColors?: Color[]      光源颜色池，默认 ["red"]
+  // parRange?: [number, number] 设计意图区间，越界拒收
+  // pieceRange?: [number, number] 解里摆件数区间（数 solution 的 place，不数构造件）
+  // allowPrisms?: number        棱镜预算内允许摆几个（白光进棱镜才分色）
+  // allowSlits?: number         狭缝预算（只放行一种原色）
+  // preferExtraColors?: bool    靶优先选非光源色（第 2 章：白进棱镜出绿/蓝）
+  // distinctTargetColors?: bool 多目标颜色互不相同
+  // requireColorGate?: bool     硬闸：颜色机制放行后（≤ par 步）必须不可解
 };
 const level = generateLevel(spec);                 // 过全部硬闸的第一关，失败为 null
 const ranked = generateBatch(spec, 6);             // Candidate[]，par 降序、同 par 摆件多者在前；凑不满时返回短数组
-scoreLevel(level!);                                // { solvable, par, blindPar, colorShortcut, pieces, steps, targets, beams, truncated, reasons }
+scoreLevel(level!);                                // 默认上界 SCORE_MAX_COST=20
+scoreLevel(level!, { maxCost: 6 });                // 生成器用已知解代价当上界，棱镜关不炸
 ```
 
-- 构造：随机游走先造一条合法光路（沿途以 0.55 概率摆转向镜），把红靶放在 `path` 下标 ≥ 2 的无摆件格，
-  再按 `wallDensity` 在光路外撒墙；最多重试 200 次。生成器的 `visited` 与 `trace` 同用 `(格, 方向)` 键防环。
+- 构造：随机游走先造一条合法光路（沿途以 0.55 概率摆转向镜、0.18 棱镜、0.18 狭缝），
+  **再 `trace` 一遍无靶布局，把光束终止格当靶位**（跳过 `prism/loop/beam-cap`，见 `targetLoci()`），
+  最后按 `wallDensity` 在光路外撒墙；最多重试 200 次。生成器的 `visited` 与 `trace` 同用 `(格, 方向)` 键防环。
 - 反证 par：构造代价 `knownCost = Σ(1 + rotation)`，在 `solve(level, { maxCost: knownCost })` 内搜索；
   命中结果即真 par 与 `solution: Move[]`（`par > knownCost` 视为矛盾直接丢弃），
   再要求 `par >= 1`、未截断、`scoreLevel().reasons` 为空。
-- 打分口径：严格 `solve(level, { maxCost: 20 })`、无视颜色 `solve(level, { ignoreColor: true, maxCost: 20 })`；
+- 打分口径：严格 `solve(level, { maxCost })`、无视颜色 `solve(level, { ignoreColor: true, maxCost: par })`
+  （上界收到严格解的 par：只回答"能否用 ≤ par 步绕开颜色"，更高价的色盲解不算捷径，见 docs/03 §10.4）；
   `colorShortcut = blind 有解 && (strict 无解 || blindPar < par)`；**任一把尺子撞节点上限（`truncated`）即 fail-closed**，
   截断不许当"无解"或"有捷径"。`reasons` 覆盖截断、无解、par=0、颜色捷径、目标未命中 / 颜色不符 / 混色非法、solution 不可重放。
   批量去重按布局指纹（grid/walls/sources/targets/fixed 含 rotation/passColor/budget），不按 id。
@@ -48,7 +60,9 @@ scoreLevel(level!);                                // { solvable, par, blindPar,
   - 20 个种子（1000..1019）成功 **20/20**，共 **45.3 ms**（平均 2.3 ms/关）。
   - `generateBatch(spec, 6)` 耗时 **8.1 ms**，`par / 摆件数` 依次为 `4/2, 4/2, 3/1, 3/1, 1/1, 1/1`（wallDensity=0 时）。
   - 扩展抽样（各 20 种子）：`5×5 wallDensity=0.2` 20/20、`6×6 三镜` 20/20（batch 6 用 186.6 ms）、`7×7 三镜墙 0.1` 20/20。
-  - `npx vitest run` 全量 **82 条 0.48 s**（其中 `tests/generate.test.ts` 9 条 ~0.15 s），远低于 25 秒红线。
+  - `npx vitest run` 全量 **89 条 2.58 s**（其中 `tests/generate2.test.ts` 7 条 ~2.3 s，棱镜关的色盲尺子最贵），远低于 25 秒红线。
+  - v2 抽样（`tests/generate2.test.ts`）：白光+棱镜关 12 种子出 ≥4 关、双目标 ≥2 关、`requireColorGate` ≥2 关，全部重放通关。
+  - 已知薄弱：狭缝目前很难进最优解（构造器单光路，见 docs/03 §10.3）。
 
 ## 求解器的用法边界（实测数据，别按理想速度估）
 
