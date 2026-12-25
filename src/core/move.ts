@@ -25,6 +25,11 @@ export function stepCost(move: Move): number {
   return move.kind === "remove" ? 0 : 1;
 }
 
+/** 一串动作的总步价（par / 求解器 / 计步器共用同一口径） */
+export function totalCost(moves: readonly Move[]): number {
+  return moves.reduce((sum, move) => sum + stepCost(move), 0);
+}
+
 function budgetKey(kind: PieceKind): keyof Budget {
   return kind === "mirror" ? "mirrors" : kind === "prism" ? "prisms" : "slits";
 }
