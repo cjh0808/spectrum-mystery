@@ -13,17 +13,17 @@ import {
   type Rotation,
 } from "./types.ts";
 
-/** 规则版本号：par / 生成器自检都绑定它 */
-export const RULESET_VERSION = "2026-12-25.1";
+/** 规则版本号：par / 生成器自检都绑定它（修订 v2：镜面 45° 步进、白色语义、solution=Move[]） */
+export const RULESET_VERSION = "2026-12-25.2";
 
-/** 单束光最多反射次数，超限该束作废 */
+/** 单束光最多反射次数（作用域：单束），超限该束 endReason = "budget" */
 export const MAX_BOUNCES = 24;
-/** 场上最多同时存在的光束数（棱镜分叉是 3^n，必须封顶） */
+/** 场上最多同时存在的光束数（作用域：整次 trace，全局；棱镜分叉 3^n 必须封顶） */
 export const MAX_BEAMS = 64;
-/** 单次 trace 的步进预算，超限按"预算耗尽"结束该束 */
+/** 单次 trace 的步进总预算（作用域：整次 trace，所有光束合计），超限按"预算耗尽"结束该束 */
 export const TRACE_STEPS = 4096;
 
-/** 顺时针转 90° */
+/** "点一下"：顺时针转 45°，即取 MIRROR_ORDER 的下一个（四档循环） */
 export function rotateCW(rotation: Rotation): Rotation {
   return ((rotation + 1) % 4) as Rotation;
 }
@@ -70,8 +70,10 @@ export function nextSlitColor(color: PrimaryColor): PrimaryColor {
 /**
  * 叠色表。键按字母序拼，避免两种写法。
  * 契约（见 docs/03_判定契约.md）：
- *   - 空数组 / 含非原色输入 / 重复原色去重后仍非法 → null（视为"不匹配"）
- *   - 单色 → 自身；两色 → 黄/洋红/青；三色 → 白
+ *   - 空数组 → null（没有光落靶）
+ *   - 单色（去重后只剩一种）→ 自身，**包括白色/黄等非原色**（白光打白目标必须成立）
+ *   - 多色：只接受三原色组合（红+绿=黄、红+蓝=洋红、绿+蓝=青、三色=白）；
+ *     含任何非原色（白/黄/青/洋红）与其他色共存 → null（视为"不匹配"）
  */
 const MIX: Readonly<Record<string, Color>> = {
   blue: "blue",
@@ -85,13 +87,12 @@ const MIX: Readonly<Record<string, Color>> = {
 
 export function mixColors(colors: readonly Color[]): Color | null {
   if (colors.length === 0) return null;
-  const primaries = new Set<PrimaryColor>();
-  for (const c of colors) {
+  const uniq = [...new Set(colors)];
+  if (uniq.length === 1) return uniq[0];
+  for (const c of uniq) {
     if (c !== "red" && c !== "green" && c !== "blue") return null;
-    primaries.add(c);
   }
-  const key = [...primaries].sort().join("+");
-  return MIX[key] ?? null;
+  return MIX[[...uniq].sort().join("+")] ?? null;
 }
 
 /** 方向向量（只读，供渲染与调试用） */

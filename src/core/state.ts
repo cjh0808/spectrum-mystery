@@ -34,7 +34,8 @@ export function reset(level: Level): LevelState {
   return createState(level);
 }
 
-/** 是否通关：读派生结果，不自己算 */
+/** 是否通关：读派生结果，不自己算；"无视颜色"尺子的结果永远不算通关 */
 export function isSolved(state: LevelState): boolean {
-  return state.lastTrace?.solved ?? false;
+  const t = state.lastTrace;
+  return t !== null && t.assumed === "strict" && t.solved;
 }

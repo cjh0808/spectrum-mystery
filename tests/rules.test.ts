@@ -14,11 +14,13 @@ import {
   reflect,
   rotateCW,
   rotationOf,
+  MIRROR_ORDER,
+  type Dir,
+  type MirrorOrient,
 } from "../src/core/index.ts";
-import { MIRROR_ORDER, type Dir, type MirrorOrient } from "../src/core/types.ts";
 
 describe("镜面朝向与旋转", () => {
-  it("rotateCW 按 / -> \\ -> — -> | 循环，四次回原位", () => {
+  it("rotateCW 按 / -> — -> \\ -> | 循环（点一下 45°），四次回原位", () => {
     let r = rotationOf("/");
     const seen = [orientOf(r)];
     for (let i = 0; i < 3; i++) {
@@ -68,6 +70,11 @@ describe("叠色表", () => {
     expect(mixColors(["red", "red"])).toBe("red");
   });
 
+  it("单色非原色返回自身（白光打白目标必须成立）", () => {
+    expect(mixColors(["white"])).toBe("white");
+    expect(mixColors(["yellow"])).toBe("yellow");
+  });
+
   it("双色与三色按表合成", () => {
     expect(mixColors(["red", "green"])).toBe("yellow");
     expect(mixColors(["green", "red"])).toBe("yellow"); // 顺序无关
@@ -78,8 +85,9 @@ describe("叠色表", () => {
 
   it("非法组合返回 null（视为不匹配），不抛异常", () => {
     expect(mixColors([])).toBeNull();
-    expect(mixColors(["yellow"])).toBeNull();
     expect(mixColors(["red", "yellow"])).toBeNull();
+    expect(mixColors(["white", "red"])).toBeNull();
+    expect(mixColors(["cyan", "blue"])).toBeNull();
   });
 });
 
@@ -93,7 +101,7 @@ describe("狭缝轮换", () => {
 
 describe("规则版本与硬上限", () => {
   it("版本号与文档同步（改规则必须升版本）", () => {
-    expect(RULESET_VERSION).toBe("2026-12-25.1");
+    expect(RULESET_VERSION).toBe("2026-12-25.2");
   });
 
   it("三个上限都在防爆炸的位置", () => {

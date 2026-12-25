@@ -5,8 +5,7 @@
  * 骨架阶段不写真实关卡：没有求解器就没法保证"有解"，手写关卡等于赌。
  */
 
-import { RULESET_VERSION } from "../core/rules.ts";
-import type { Level } from "../core/types.ts";
+import { RULESET_VERSION, type Level } from "../core/index.ts";
 
 export const PLACEHOLDER_LEVEL: Level = {
   id: "smoke-01",

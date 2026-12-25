@@ -1,5 +1,5 @@
 import { createViewport, drawScene } from "./render/canvas.ts";
-import { RULESET_VERSION, type Level } from "./core/index.ts";
+import { RULESET_VERSION, createState, type Level } from "./core/index.ts";
 import { PLACEHOLDER_LEVEL } from "./levels/manifest.ts";
 
 declare global {
@@ -40,9 +40,11 @@ const EMPTY_LEVEL: Level = {
 
 const activeLevel = level ?? EMPTY_LEVEL;
 const viewport = createViewport(canvas, activeLevel);
+// 骨架阶段还没有输入接线，玩家物件恒为空；签名先对上，填肉时只换数据不换画法
+const state = createState(activeLevel);
 
 const draw = (): void => {
-  drawScene(viewport, activeLevel);
+  drawScene(viewport, activeLevel, { pieces: state.pieces });
   if (!level) {
     const { ctx } = viewport;
     const o = viewport.origin();

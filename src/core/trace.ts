@@ -5,10 +5,11 @@
  *   1. 物件恒在格心，光沿格心→格心整数直线走；方向 4 个。
  *   2. 单束光最多反射 MAX_BOUNCES 次，超限该束作废（不抛异常）。
  *   3. 两束光交叉互不影响。
- *   4. 光斑吸光：到达即停止该束，不继续传播。
+ *   4. 光斑吸光：到达即停止该束，不继续传播；打墙同样吸收作废（endReason = "wall"）。
  *   5. 光束数上限 MAX_BEAMS、步进上限 TRACE_STEPS，超限按"作废"处理。
  *   6. solved = 每个 targets 都被命中且颜色精确匹配（beams 之和再按叠色表合成）。
  *   7. opts.ignoreColor = 难度方法论里的"无视颜色"那把尺子：叠色恒真、棱镜不分叉。
+ *   8. 第二参数只放**玩家**物件；level.fixedPieces 由 trace 自己合并（调用方不许先合并）。
  *
  * 现状：类型与契约已定稿，实现留空（骨架修订 v1 的边界）。
  */
@@ -23,6 +24,7 @@ export interface Segment {
 
 export type BeamEndReason =
   | "target" // 落靶被吸收
+  | "wall" // 打墙被吸收
   | "out" // 出界
   | "loop" // 回到走过的位置（环）
   | "source" // 被打回光源，作废
@@ -40,8 +42,12 @@ export interface TargetHit {
   readonly required: Color;
   /** 落到该光斑的光束数 */
   readonly beams: number;
-  /** 按叠色表合成后的实际颜色；未命中为 null */
+  /** 落到该光斑的每束光的颜色（原始，不合成）——结算文案与"无视颜色"尺子都靠它 */
+  readonly landed: readonly Color[];
+  /** 按叠色表合成后的颜色；没有光落靶或叠色非法时为 null */
   readonly actual: Color | null;
+  /** 为什么没匹配上：none=没有光到；invalid-mix=颜色组合不成立；color-mismatch=颜色不对 */
+  readonly reason: "matched" | "none" | "invalid-mix" | "color-mismatch";
   readonly matched: boolean;
 }
 

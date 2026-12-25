@@ -6,7 +6,7 @@
  * 但它画的不是 trace() 的结果（判定还没写）。
  */
 
-import { MAX_GRID, orientOf, type Cell, type Level } from "../core/index.ts";
+import { MAX_GRID, orientOf, type Cell, type Level, type PlacedPiece } from "../core/index.ts";
 
 export interface Viewport {
   readonly canvas: HTMLCanvasElement;
@@ -24,6 +24,8 @@ const WALL = "#2b3346";
 const TARGET = "#e8edf7";
 const BEAM_PLACEHOLDER = "rgba(232,237,247,0.55)";
 const LAMP = "#ffd479";
+/** 玩家摆上去的物件：与预置物同形不同色，一眼能分清"这是你放的" */
+const PLAYER = "#7aa2ff";
 
 export function createViewport(
   canvas: HTMLCanvasElement,
@@ -78,11 +80,59 @@ export function createViewport(
   };
 }
 
-export function drawScene(
-  v: Viewport,
-  level: Level,
-  opts?: { showPlaceholderBeam?: boolean },
+/** 物件的几何：镜子按朝向画线、棱镜像个三角形、狭缝两道竖线（固定件与玩家件共用） */
+function piecePath(
+  ctx: CanvasRenderingContext2D,
+  piece: PlacedPiece,
+  o: { x: number; y: number },
+  t: number,
 ): void {
+  const x0 = o.x + piece.cell.x * t;
+  const y0 = o.y + piece.cell.y * t;
+  const pad = t * 0.2;
+  switch (piece.kind) {
+    case "mirror": {
+      const orient = orientOf(piece.rotation);
+      if (orient === "/") {
+        ctx.moveTo(x0 + pad, y0 + t - pad);
+        ctx.lineTo(x0 + t - pad, y0 + pad);
+      } else if (orient === "\\") {
+        ctx.moveTo(x0 + pad, y0 + pad);
+        ctx.lineTo(x0 + t - pad, y0 + t - pad);
+      } else if (orient === "—") {
+        ctx.moveTo(x0 + pad, y0 + t / 2);
+        ctx.lineTo(x0 + t - pad, y0 + t / 2);
+      } else {
+        ctx.moveTo(x0 + t / 2, y0 + pad);
+        ctx.lineTo(x0 + t / 2, y0 + t - pad);
+      }
+      break;
+    }
+    case "prism": {
+      ctx.moveTo(x0 + t / 2, y0 + pad);
+      ctx.lineTo(x0 + t - pad, y0 + t - pad);
+      ctx.lineTo(x0 + pad, y0 + t - pad);
+      ctx.closePath();
+      break;
+    }
+    case "slit": {
+      ctx.moveTo(x0 + t * 0.35, y0 + pad);
+      ctx.lineTo(x0 + t * 0.35, y0 + t - pad);
+      ctx.moveTo(x0 + t * 0.65, y0 + pad);
+      ctx.lineTo(x0 + t * 0.65, y0 + t - pad);
+      break;
+    }
+  }
+}
+
+export interface DrawOptions {
+  /** 玩家摆上去的物件（fixedPieces 由 level 自带，不用传） */
+  readonly pieces?: readonly PlacedPiece[];
+  /** 骨架阶段的可视化开关：画一条直光带，证明链路通；不是判定结果 */
+  readonly showPlaceholderBeam?: boolean;
+}
+
+export function drawScene(v: Viewport, level: Level, opts?: DrawOptions): void {
   const { ctx, canvas } = v;
   const t = v.tile();
   const o = v.origin();
@@ -138,46 +188,17 @@ export function drawScene(
   // 预置物：镜子画斜线、棱镜画三角形、狭缝画双竖线
   ctx.lineWidth = Math.max(1, t * 0.06);
   for (const piece of level.fixedPieces) {
-    const x0 = o.x + piece.cell.x * t;
-    const y0 = o.y + piece.cell.y * t;
-    const pad = t * 0.2;
     ctx.beginPath();
-    switch (piece.kind) {
-      case "mirror": {
-        ctx.strokeStyle = WALL;
-        const orient = orientOf(piece.rotation);
-        if (orient === "/") {
-          ctx.moveTo(x0 + pad, y0 + t - pad);
-          ctx.lineTo(x0 + t - pad, y0 + pad);
-        } else if (orient === "\\") {
-          ctx.moveTo(x0 + pad, y0 + pad);
-          ctx.lineTo(x0 + t - pad, y0 + t - pad);
-        } else if (orient === "—") {
-          ctx.moveTo(x0 + pad, y0 + t / 2);
-          ctx.lineTo(x0 + t - pad, y0 + t / 2);
-        } else {
-          ctx.moveTo(x0 + t / 2, y0 + pad);
-          ctx.lineTo(x0 + t / 2, y0 + t - pad);
-        }
-        break;
-      }
-      case "prism": {
-        ctx.strokeStyle = LAMP;
-        ctx.moveTo(x0 + t / 2, y0 + pad);
-        ctx.lineTo(x0 + t - pad, y0 + t - pad);
-        ctx.lineTo(x0 + pad, y0 + t - pad);
-        ctx.closePath();
-        break;
-      }
-      case "slit": {
-        ctx.strokeStyle = TARGET;
-        ctx.moveTo(x0 + t * 0.35, y0 + pad);
-        ctx.lineTo(x0 + t * 0.35, y0 + t - pad);
-        ctx.moveTo(x0 + t * 0.65, y0 + pad);
-        ctx.lineTo(x0 + t * 0.65, y0 + t - pad);
-        break;
-      }
-    }
+    piecePath(ctx, piece, o, t);
+    ctx.strokeStyle = piece.kind === "mirror" ? WALL : piece.kind === "prism" ? LAMP : TARGET;
+    ctx.stroke();
+  }
+
+  // 玩家物件：同一套几何，换一种颜色
+  for (const piece of opts?.pieces ?? []) {
+    ctx.beginPath();
+    piecePath(ctx, piece, o, t);
+    ctx.strokeStyle = PLAYER;
     ctx.stroke();
   }
 

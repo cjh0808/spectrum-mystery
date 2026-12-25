@@ -7,7 +7,7 @@
  *   - 误点不罚：最大代价是多点两下（回收 0 步）
  */
 
-import type { Cell } from "../core/types.ts";
+import type { Cell } from "../core/index.ts";
 
 export interface InputHooks {
   /** 像素坐标 → 格子；落在棋盘外返回 null */

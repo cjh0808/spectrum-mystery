@@ -9,9 +9,9 @@ import {
   legalMoves,
   remainingBudget,
   stepCost,
+  type Level,
   type Move,
 } from "../src/core/index.ts";
-import type { Level } from "../src/core/types.ts";
 
 const level: Level = {
   id: "t-01",
@@ -52,6 +52,15 @@ describe("legalMoves", () => {
     expect(kinds.has("slit")).toBe(true);
   });
 
+  it("legalMoves 给出的每一步 applyMove 都能走通（两半闸门必须互洽）", () => {
+    const s = createState(level);
+    const moves = legalMoves(level, s);
+    expect(moves.length).toBeGreaterThan(0);
+    for (const m of moves) {
+      expect(() => applyMove(level, s, m)).not.toThrow();
+    }
+  });
+
   it("已有物件只给转与回收；棱镜不出现 rotate", () => {
     const s = applyMove(level, createState(level), {
       kind: "place",
@@ -60,6 +69,34 @@ describe("legalMoves", () => {
     const moves = legalMoves(level, s);
     expect(moves.some((m) => m.kind === "rotate")).toBe(false);
     expect(moves.some((m) => m.kind === "remove")).toBe(true);
+  });
+
+  it("非法动作一律抛错，绝不静默吞掉", () => {
+    const s = createState(level);
+    // 越界
+    expect(() =>
+      applyMove(level, s, { kind: "place", piece: { kind: "mirror", cell: { x: 9, y: 9 }, rotation: 0 } }),
+    ).toThrow(/越界/);
+    // 光源格
+    expect(() =>
+      applyMove(level, s, { kind: "place", piece: { kind: "mirror", cell: { x: 0, y: 0 }, rotation: 0 } }),
+    ).toThrow(/不可摆放/);
+    // 预置镜所在格
+    expect(() =>
+      applyMove(level, s, { kind: "place", piece: { kind: "slit", cell: { x: 1, y: 1 }, passColor: "red" } }),
+    ).toThrow(/不可摆放/);
+    // 转 / 回收不存在的格
+    expect(() => applyMove(level, s, { kind: "rotate", cell: { x: 3, y: 0 } })).toThrow(/没有可操作的物件/);
+    expect(() => applyMove(level, s, { kind: "remove", cell: { x: 3, y: 0 } })).toThrow(/没有可操作的物件/);
+  });
+
+  it("棱镜不可转：rotate 棱镜必须抛错，而不是静默扣 1 步", () => {
+    const s = applyMove(level, createState(level), {
+      kind: "place",
+      piece: { kind: "prism", cell: { x: 2, y: 0 } },
+    });
+    expect(() => applyMove(level, s, { kind: "rotate", cell: { x: 2, y: 0 } })).toThrow(/棱镜不可转/);
+    expect(s.steps).toBe(1); // 抛错不动状态
   });
 });
 
@@ -101,9 +138,9 @@ describe("计步口径", () => {
 
 describe("状态派生", () => {
   it("改状态会清空 lastTrace，避免读到过期判定", () => {
-    const s = createState(level);
-    expect(s.lastTrace).toBeNull();
-    const t = applyMove(level, { ...s, lastTrace: null }, {
+    const fake = { beams: [], hits: [], solved: true, assumed: "strict" } as const;
+    const dirty = { ...createState(level), lastTrace: fake };
+    const t = applyMove(level, dirty, {
       kind: "place",
       piece: { kind: "mirror", cell: { x: 2, y: 2 }, rotation: 0 },
     });

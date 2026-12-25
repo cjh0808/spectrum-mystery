@@ -13,16 +13,12 @@ import {
   type Budget,
   type Cell,
   type Level,
+  type Move,
   type PieceKind,
   type PlacedPiece,
   type PrimaryColor,
   type Rotation,
 } from "./types.ts";
-
-export type Move =
-  | { readonly kind: "place"; readonly piece: PlacedPiece }
-  | { readonly kind: "rotate"; readonly cell: Cell }
-  | { readonly kind: "remove"; readonly cell: Cell };
 
 /** 计步口径（拍板 2026-12-25）：摆 1 步、转 1 步、回收 0 步 */
 export function stepCost(move: Move): number {
@@ -114,25 +110,49 @@ function rotatePiece(piece: PlacedPiece): PlacedPiece {
   }
 }
 
+/** 把"这步能不能走"收成一处：legalMoves 只发合法的，applyMove 自己也要再闸一遍 */
+function assertPlaceLegal(level: Level, state: LevelState, piece: PlacedPiece): void {
+  const { x, y } = piece.cell;
+  if (x < 0 || y < 0 || x >= level.grid.w || y >= level.grid.h) {
+    throw new Error(`越界：(${x},${y}) 不在 ${level.grid.w}×${level.grid.h} 内`);
+  }
+  const blocked = blockedCells(level).some((b) => sameCell(b, piece.cell));
+  if (blocked) throw new Error(`该格不可摆放：(${x},${y}) 是墙/光源/目标/预置物`);
+  if (state.pieces.some((p) => sameCell(p.cell, piece.cell))) {
+    throw new Error(`该格已有物件：(${x},${y})`);
+  }
+  if (remainingBudget(level, state.pieces)[budgetKey(piece.kind)] <= 0) {
+    throw new Error(`配额已用尽，不能再摆 ${piece.kind}`);
+  }
+}
+
+function pieceAt(state: LevelState, cell: Cell): PlacedPiece {
+  const found = state.pieces.find((p) => sameCell(p.cell, cell));
+  if (!found) throw new Error(`该格没有可操作的物件：(${cell.x},${cell.y})`);
+  return found;
+}
+
 export function applyMove(level: Level, state: LevelState, move: Move): LevelState {
   let pieces: readonly PlacedPiece[];
 
   switch (move.kind) {
     case "place": {
-      // 配额校验放在这里：求解器与游戏走同一道闸，谁都不能绕过
-      const kind = move.piece.kind;
-      if (remainingBudget(level, state.pieces)[budgetKey(kind)] <= 0) {
-        throw new Error(`配额已用尽，不能再摆 ${kind}`);
-      }
+      // 闸门在这里：位置、占用、配额一次查完，求解器与游戏都绕不过去
+      assertPlaceLegal(level, state, move.piece);
       pieces = [...state.pieces, move.piece];
       break;
     }
-    case "rotate":
+    case "rotate": {
+      const p = pieceAt(state, move.cell);
+      if (p.kind === "prism") throw new Error("棱镜不可转：prism 没有 rotation");
       pieces = state.pieces.map((p) => (sameCell(p.cell, move.cell) ? rotatePiece(p) : p));
       break;
-    case "remove":
+    }
+    case "remove": {
+      pieceAt(state, move.cell);
       pieces = state.pieces.filter((p) => !sameCell(p.cell, move.cell));
       break;
+    }
   }
 
   return { ...state, pieces, steps: state.steps + stepCost(move), lastTrace: null };

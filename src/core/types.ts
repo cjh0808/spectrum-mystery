@@ -26,8 +26,14 @@ export type Color = PrimaryColor | "yellow" | "cyan" | "magenta" | "white";
  * "/" 与 "\\" 是斜镜，"—" 与 "|" 是平/竖镜（光束平行时会穿过，见 rules.reflect）。
  */
 export type MirrorOrient = "/" | "\\" | "—" | "|";
-/** 顺时针旋转 90° 的循环顺序（rules.rotateCW 即取其下一个） */
-export const MIRROR_ORDER: readonly MirrorOrient[] = ["/", "\\", "—", "|"];
+/**
+ * "点一下 = 顺时针转 45°"的循环顺序（rules.rotateCW 即取其下一个）。
+ *
+ * 为什么是 45° 而不是 90°：镜面在格心是一条线段，90° 旋转只有两条互不相通的轨道
+ * （`/ ↔ \` 与 `— ↔ |`），点四下永远回不到起点、也永远到不了另一条轨道。
+ * 45° 才能把四档串成一个循环：`/`(-45°) → `—`(0°) → `\`(+45°) → `|`(90°) → `/`。
+ */
+export const MIRROR_ORDER: readonly MirrorOrient[] = ["/", "—", "\\", "|"];
 /** 旋转档位，等于 MIRROR_ORDER 的下标 */
 export type Rotation = 0 | 1 | 2 | 3;
 
@@ -47,6 +53,7 @@ export const MAX_GRID = 10;
 export interface LightSource {
   readonly cell: Cell;
   readonly dir: Dir;
+  /** 允许 white：第 1 章就要用白光进棱镜演示色散 */
   readonly color: Color;
 }
 
@@ -58,9 +65,9 @@ export interface Target {
 
 /**
  * 玩家可摆放的三类物件。
- * - mirror：可转（4 档）
+ * - mirror：可转（4 档，点一下 = 顺时针 45°）
  * - prism：不可转，扇出形状固定（红直行、绿左偏、蓝右偏）
- * - slit：不可转，"点一下"轮换放行颜色 red→green→blue
+ * - slit：没有朝向；"点一下"轮换放行颜色 red→green→blue（语义是换色，不是旋转）
  */
 export interface MirrorPiece {
   readonly kind: "mirror";
@@ -79,6 +86,15 @@ export interface SlitPiece {
 export type PlacedPiece = MirrorPiece | PrismPiece | SlitPiece;
 export type PieceKind = PlacedPiece["kind"];
 export const PIECE_KINDS: readonly PieceKind[] = ["mirror", "prism", "slit"];
+
+/**
+ * 一步操作 —— 合法动作空间的唯一表达。
+ * 定义在 types 而不是 move，是为了让 Level.solution 能直接存"一串可重放的解"。
+ */
+export type Move =
+  | { readonly kind: "place"; readonly piece: PlacedPiece }
+  | { readonly kind: "rotate"; readonly cell: Cell }
+  | { readonly kind: "remove"; readonly cell: Cell };
 
 export interface Budget {
   readonly mirrors: number;
@@ -101,8 +117,11 @@ export interface Level {
   readonly budget: Budget;
   /** 最少总步数（摆 1 步 / 转 1 步 / 回收 0 步），由求解器算出 */
   readonly par: number;
-  /** 生成器给出的一组最优解，用于 par 自检（见 tools/score.ts） */
-  readonly solution: readonly PlacedPiece[];
+  /**
+   * 生成器给出的最优解，按操作顺序重放即可；终局布局推不出步数，
+   * 所以这里存 Move[] 而不是 PlacedPiece[]（par 自检：replay 后 trace 通关且 steps === par）。
+   */
+  readonly solution: readonly Move[];
 }
 
 /** 整数键：求解器里避免每个格点都 new 一个对象 */
