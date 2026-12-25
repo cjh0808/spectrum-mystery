@@ -14,7 +14,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { Level } from "../src/core/index.ts";
-import { RULESET_VERSION, createState, isSolved, playMove, totalCost } from "../src/core/index.ts";
+import { RULESET_VERSION, createState, isSolved, playMove, totalCost, trace } from "../src/core/index.ts";
 import { solve } from "../tools/lib/solver.ts";
 
 const cell = (x: number, y: number) => ({ x, y });
@@ -51,7 +51,8 @@ describe("solve(): 基本判定", () => {
     expect(r.solved).toBe(true);
     expect(r.par).toBe(0);
     expect(r.moves).toEqual([]);
-    expect(r.beams).toBeGreaterThan(0);
+    expect(r.beams).toBe(1); // 一条直线直通目标，只有 1 条束
+    expect(r.assumed).toBe("strict");
   });
 
   it("单镜关：光源(0,1)东 → 镜 '/' 在(2,1) 折北 → 目标(2,0)，par = 1", () => {
@@ -90,6 +91,8 @@ describe("solve(): 基本判定", () => {
     // 所以这里只锁"一步、且是摆棱镜、且真能通关"，不把落格写死。
     expect(r.moves).toHaveLength(1);
     expect(r.moves![0].kind).toBe("place");
+    const only = r.moves![0];
+    expect(only.kind === "place" && only.piece.kind).toBe("prism");
     expect(replay(level, r.moves!).solved).toBe(true);
   });
 
@@ -121,15 +124,33 @@ describe("solve(): 基本判定", () => {
     expect(r.solved).toBe(true);
     expect(replay(level, r.moves!).solved).toBe(true);
   });
+
+  it("多镜接力：后摆的镜子只能靠先摆的镜子照亮，剪枝不能把它剪掉", () => {
+    // 光源(0,0)东 → 镜A '\\'(rot2) 在(2,0) 折南 → 镜B '/'(rot0) 在(2,2) 折西 → 目标(0,2)
+    // 摆 A 之前，(2,2) 不在任何光束上；剪枝若只看初始光束，这个解就会被误剪。
+    const level = base({
+      grid: { w: 4, h: 4 },
+      sources: [{ cell: cell(0, 0), dir: 0, color: "red" }],
+      targets: [{ cell: cell(0, 2), color: "red" }],
+      budget: { mirrors: 2, prisms: 0, slits: 0 },
+    });
+    const r = solve(level);
+    expect(r.solved).toBe(true);
+    expect(r.par).toBe(4); // A: 1 摆 + 2 转；B: 1 摆
+    expect(replay(level, r.moves!).solved).toBe(true);
+  });
 });
 
 describe("solve(): 上限与剪枝", () => {
-  it("maxCost 挡住更贵的解：单镜关限 0 步 → 判无解且标记 truncated", () => {
+  it("maxCost 挡住更贵的解：单镜关限 0 步 → 判无解，且是「代价上限」而不是「节点上限」", () => {
     const level = base({ targets: [{ cell: cell(2, 0), color: "red" }] });
     const r = solve(level, { maxCost: 0 });
     expect(r.solved).toBe(false);
     expect(r.par).toBeNull();
+    expect(r.moves).toBeNull();
     expect(r.truncated).toBe(true);
+    expect(r.hitCostLimit).toBe(true);
+    expect(r.hitNodeLimit).toBe(false);
   });
 
   it("maxCost 恰好够：单镜关限 1 步 → 有解 par = 1", () => {
@@ -143,7 +164,11 @@ describe("solve(): 上限与剪枝", () => {
   it("maxNodes 挡住搜索：节点上限 1 → 未穷尽时标 truncated", () => {
     const level = base({ targets: [{ cell: cell(2, 2), color: "red" }] });
     const r = solve(level, { maxNodes: 1 });
+    expect(r.solved).toBe(false);
+    expect(r.par).toBeNull();
     expect(r.truncated).toBe(true);
+    expect(r.hitNodeLimit).toBe(true);
+    expect(r.hitCostLimit).toBe(false);
   });
 
   it("有解时 par 是最小的：能 1 步的关不会给 2 步", () => {
@@ -162,9 +187,12 @@ describe("solve(): 第二把尺子（无视颜色）", () => {
       budget: { mirrors: 2, prisms: 0, slits: 1 },
     });
     expect(solve(level).solved).toBe(false);
+    expect(solve(level).assumed).toBe("strict");
     const blind = solve(level, { ignoreColor: true });
     expect(blind.solved).toBe(true);
     expect(blind.par).toBe(0);
+    // 尺子标记必须跟着结果走，防止上层把 colorblind 的"够得着"当通关
+    expect(blind.assumed).toBe("colorblind");
   });
 
   it("colorblind 解给出的 moves 在那把尺子下也是通关的", () => {
@@ -177,5 +205,7 @@ describe("solve(): 第二把尺子（无视颜色）", () => {
     const back = replay(level, blind.moves!);
     // 严格模式必须失败，否则说明"无视颜色"这把尺子没起作用
     expect(back.solved).toBe(false);
+    // 在 colorblind 这把尺子下重放，才应该算通关
+    expect(trace(level, back.state.pieces, { ignoreColor: true }).solved).toBe(true);
   });
 });
