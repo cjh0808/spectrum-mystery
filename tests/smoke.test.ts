@@ -17,7 +17,13 @@ import { PLACEHOLDER_LEVEL } from "../src/levels/manifest.ts";
 describe("工具链", () => {
   it("四个方向都有单位向量", () => {
     expect(DIRS).toHaveLength(4);
-    for (const d of DIRS) expect(DIR_VECTOR[d]).toHaveLength(2);
+    // 屏幕坐标 y 向下：东 (1,0)、南 (0,1)、西 (-1,0)、北 (0,-1)
+    expect(DIRS.map((d) => DIR_VECTOR[d])).toEqual([
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+    ]);
   });
 
   it("规则版本已落成数据", () => {
@@ -30,7 +36,7 @@ describe("工具链", () => {
     const r = trace(PLACEHOLDER_LEVEL, []);
     expect(r.hits).toHaveLength(PLACEHOLDER_LEVEL.targets.length);
     expect(r.assumed).toBe("strict");
-    expect(typeof r.solved).toBe("boolean");
+    expect(r.beams.length).toBeGreaterThan(0); // 至少光源那束得发出来
   });
 
   it("占位关过得了 schema 校验（生成器产出的每一关都要过这一关）", () => {

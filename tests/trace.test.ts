@@ -188,6 +188,29 @@ describe("two 把尺子", () => {
     });
     expect(trace(L, [], { ignoreColor: true }).solved).toBe(true);
   });
+
+  it("colorblind：叠色非法也照样算够得着（红+白落蓝靶）", () => {
+    const L = level({
+      grid: { w: 3, h: 3 },
+      sources: [src(0, 1, 0, "white"), src(1, 0, 1, "red")],
+      targets: [tgt(1, 1, "blue")],
+    });
+    const strict = trace(L, []);
+    expect(strict.hits[0]!.reason).toBe("invalid-mix");
+    expect(strict.solved).toBe(false);
+    const blind = trace(L, [], { ignoreColor: true });
+    expect(blind.hits[0]!.reason).toBe("matched");
+    expect(blind.hits[0]!.matched).toBe(true);
+  });
+
+  it("光源格可穿过，不吸光", () => {
+    const L = level({
+      sources: [src(0, 2, 0), src(2, 2, 3)],
+      targets: [tgt(4, 2, "red")],
+    });
+    const r = trace(L, []);
+    expect(r.hits[0]!.reason).toBe("matched");
+  });
 });
 
 describe("爆炸护栏", () => {
@@ -212,5 +235,22 @@ describe("爆炸护栏", () => {
     const r = trace(L, []);
     expect(r.beams.length).toBeLessThanOrEqual(65); // 64 条真束 + 最多 1 条 beam-cap 标记
     expect(r.beams.some((b) => b.endReason === "beam-cap")).toBe(true);
+  });
+
+  it("光源数超过 MAX_BEAMS 时也只留 1 条 beam-cap 标记", () => {
+    const many = Array.from({ length: 66 }, (_, i) => src(i % 10, Math.floor(i / 10), 3));
+    const L = level({ grid: { w: 10, h: 10 }, sources: many, targets: [tgt(9, 9, "red")] });
+    const r = trace(L, []);
+    expect(r.beams.length).toBeLessThanOrEqual(65);
+    expect(r.beams.filter((b) => b.endReason === "beam-cap")).toHaveLength(1);
+  });
+
+  it("玩家物件压在预置物上直接抛错（预置物锁死，不许被覆盖）", () => {
+    const L = level({
+      sources: [src(0, 2, 0)],
+      targets: [tgt(4, 2, "red")],
+      fixedPieces: [mirror(2, 2, 0)],
+    });
+    expect(() => trace(L, [mirror(2, 2, 1)])).toThrow(/压在预置物上/);
   });
 });

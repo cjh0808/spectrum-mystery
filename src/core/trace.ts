@@ -11,7 +11,7 @@
  *   7. opts.ignoreColor = 难度方法论里的"无视颜色"那把尺子：叠色恒真、棱镜不分叉。
  *   8. 第二参数只放**玩家**物件；level.fixedPieces 由 trace 自己合并（调用方不许先合并）。
  *
- * 现状：类型与契约已定稿，实现留空（骨架修订 v1 的边界）。
+ * 现状：已实现（a296f86 起），行为由 tests/trace.test.ts 锁死。
  */
 
 import {
@@ -38,7 +38,6 @@ export type BeamEndReason =
   | "prism" // 进棱镜：入射束终止，换成三束子光
   | "out" // 出界
   | "loop" // 回到走过的位置（环）
-  | "source" // 被打回光源，作废
   | "budget" // 反射次数 / 步进预算耗尽
   | "beam-cap"; // 光束数超上限
 
@@ -109,6 +108,9 @@ export function trace(
     pieceByKey.set(cellKey(p.cell), p);
   }
   for (const p of pieces) {
+    if (pieceByKey.has(cellKey(p.cell))) {
+      throw new Error(`玩家物件压在预置物上：(${p.cell.x},${p.cell.y}) —— 预置物是锁死的，不许被覆盖`);
+    }
     pieceByKey.set(cellKey(p.cell), p);
   }
 
@@ -170,7 +172,10 @@ export function trace(
 
   for (const s of level.sources) {
     if (beamCount >= MAX_BEAMS) {
-      pushBeamCap(s.color);
+      if (!capMarked) {
+        capMarked = true;
+        pushBeamCap(s.color);
+      }
     } else {
       beamCount++;
       queue.push({ cell: s.cell, dir: s.dir, color: s.color });
@@ -338,12 +343,13 @@ export function trace(
     if (landed.length === 0) {
       reason = "none";
       matched = false;
+    } else if (ignoreColor) {
+      // "无视颜色"尺子：光到了就算够得着，叠色是否成立一概不管
+      reason = "matched";
+      matched = true;
     } else if (actual === null) {
       reason = "invalid-mix";
       matched = false;
-    } else if (ignoreColor) {
-      reason = "matched";
-      matched = true;
     } else if (actual !== t.color) {
       reason = "color-mismatch";
       matched = false;

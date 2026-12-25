@@ -36,7 +36,18 @@ describe("legalMoves", () => {
     const placements = placeMoves(legalMoves(level, state));
     // 13 格 × (mirror 1 + prism 1 + slit 1) = 39
     expect(placements).toHaveLength(39);
-    expect(placements.every((m) => m.kind === "place")).toBe(true);
+    // 每个动作的目标格都必须是盘内空格（不是墙/光源/目标/预置物）
+    const blocked = new Set(
+      [
+        ...level.walls,
+        ...level.sources.map((s) => s.cell),
+        ...level.targets.map((t) => t.cell),
+        ...level.fixedPieces.map((p) => p.cell),
+      ].map((c) => `${c.x},${c.y}`),
+    );
+    const cells = placements.map((m) => (m.kind === "place" ? m.piece.cell : { x: -1, y: -1 }));
+    expect(cells.every((c) => c.x >= 0 && c.y >= 0 && c.x < level.grid.w && c.y < level.grid.h)).toBe(true);
+    expect(cells.every((c) => !blocked.has(`${c.x},${c.y}`))).toBe(true);
     const kinds = new Set(placements.map((m) => (m.kind === "place" ? m.piece.kind : "")));
     expect([...kinds].sort()).toEqual(["mirror", "prism", "slit"]);
   });
