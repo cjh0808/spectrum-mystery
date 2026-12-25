@@ -26,8 +26,11 @@ describe("工具链", () => {
     expect(mixColors(["red", "green"])).toBe("yellow");
   });
 
-  it("trace 还是占位（填肉时这条测试要被替换成真判定用例）", () => {
-    expect(() => trace(PLACEHOLDER_LEVEL, [])).toThrow(/TODO/);
+  it("trace 已实现：占位关能出判定，hits 与 targets 一一对应", () => {
+    const r = trace(PLACEHOLDER_LEVEL, []);
+    expect(r.hits).toHaveLength(PLACEHOLDER_LEVEL.targets.length);
+    expect(r.assumed).toBe("strict");
+    expect(typeof r.solved).toBe("boolean");
   });
 
   it("占位关过得了 schema 校验（生成器产出的每一关都要过这一关）", () => {

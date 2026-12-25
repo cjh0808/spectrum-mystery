@@ -14,6 +14,15 @@
  * 现状：类型与契约已定稿，实现留空（骨架修订 v1 的边界）。
  */
 
+import {
+  MAX_BEAMS,
+  MAX_BOUNCES,
+  TRACE_STEPS,
+  mixColors,
+  orientOf,
+  reflect,
+} from "./rules.ts";
+import { DIR_VECTOR } from "./types.ts";
 import type { Cell, Color, Dir, Level, PlacedPiece } from "./types.ts";
 
 /** 一段直线：从某格沿 dir 走到下一事件点（含起点格，不含终点格） */
@@ -25,6 +34,8 @@ export interface Segment {
 export type BeamEndReason =
   | "target" // 落靶被吸收
   | "wall" // 打墙被吸收
+  | "slit" // 被狭缝挡下（放行色不匹配）
+  | "prism" // 进棱镜：入射束终止，换成三束子光
   | "out" // 出界
   | "loop" // 回到走过的位置（环）
   | "source" // 被打回光源，作废
@@ -71,10 +82,288 @@ export interface TraceResult {
   readonly assumed: "strict" | "colorblind";
 }
 
+function cellKey(c: Cell): string {
+  return `${c.x},${c.y}`;
+}
+
+function isOutOfBounds(c: Cell, w: number, h: number): boolean {
+  return c.x < 0 || c.y < 0 || c.x >= w || c.y >= h;
+}
+
+interface BeamTask {
+  readonly cell: Cell;
+  readonly dir: Dir;
+  readonly color: Color;
+}
+
 export function trace(
-  _level: Level,
-  _pieces: readonly PlacedPiece[],
-  _opts?: TraceOptions,
+  level: Level,
+  pieces: readonly PlacedPiece[],
+  opts?: TraceOptions,
 ): TraceResult {
-  throw new Error("TODO: trace 未实现 —— 契约见 docs/03_判定契约.md，实现前先读它");
+  const maxBounces = opts?.maxBounces ?? MAX_BOUNCES;
+  const ignoreColor = opts?.ignoreColor ?? false;
+
+  const pieceByKey = new Map<string, PlacedPiece>();
+  for (const p of level.fixedPieces) {
+    pieceByKey.set(cellKey(p.cell), p);
+  }
+  for (const p of pieces) {
+    pieceByKey.set(cellKey(p.cell), p);
+  }
+
+  const walls = new Set<string>();
+  for (const w of level.walls) {
+    walls.add(cellKey(w));
+  }
+
+  const sourceCells = new Set<string>();
+  for (const s of level.sources) {
+    sourceCells.add(cellKey(s.cell));
+  }
+
+  const targetIndexByKey = new Map<string, number[]>();
+  for (let i = 0; i < level.targets.length; i++) {
+    const t = level.targets[i]!;
+    const k = cellKey(t.cell);
+    const existing = targetIndexByKey.get(k);
+    if (existing) {
+      existing.push(i);
+    } else {
+      targetIndexByKey.set(k, [i]);
+    }
+  }
+
+  const landedByTarget: Color[][] = level.targets.map(() => []);
+  const beamsOut: Beam[] = [];
+  const queue: BeamTask[] = [];
+  let beamCount = 0;
+  let globalSteps = 0;
+  let capMarked = false;
+
+  const pushBeam = (beam: Beam): void => {
+    beamsOut.push(beam);
+  };
+
+  const pushBeamCap = (color: Color): void => {
+    beamsOut.push({ color, segments: [], endReason: "beam-cap" });
+    beamCount++;
+  };
+
+  const enqueueOrCap = (tasks: readonly BeamTask[]): void => {
+    const remaining = MAX_BEAMS - beamCount;
+    if (tasks.length > remaining) {
+      const n = Math.max(0, remaining);
+      for (let i = 0; i < n; i++) beamCount++, queue.push(tasks[i]!);
+      // 超限：整次 trace 只留一条标记束，说明"这里有光被上限掐掉了"（记录数最多 MAX_BEAMS+1）
+      if (!capMarked) {
+        capMarked = true;
+        beamsOut.push({ color: tasks[n]?.color ?? tasks[0]!.color, segments: [], endReason: "beam-cap" });
+      }
+      return;
+    }
+    for (const t of tasks) {
+      beamCount++;
+      queue.push(t);
+    }
+  };
+
+  for (const s of level.sources) {
+    if (beamCount >= MAX_BEAMS) {
+      pushBeamCap(s.color);
+    } else {
+      beamCount++;
+      queue.push({ cell: s.cell, dir: s.dir, color: s.color });
+    }
+  }
+
+  const finishBeam = (
+    color: Color,
+    segments: Segment[],
+    dir: Dir,
+    segCells: readonly Cell[],
+    endReason: BeamEndReason,
+    includeCurrentSegment: boolean,
+  ): void => {
+    const finalSegments = segments.slice();
+    if (includeCurrentSegment) {
+      finalSegments.push({ dir, cells: segCells });
+    }
+    pushBeam({ color, segments: finalSegments, endReason });
+  };
+
+  while (queue.length > 0) {
+    const task = queue.shift()!;
+    let cell: Cell = task.cell;
+    let dir: Dir = task.dir;
+    const color = task.color;
+    let bounces = 0;
+    let segCells: Cell[] = [];
+    const segments: Segment[] = [];
+    const visited = new Set<string>();
+    let ended = false;
+
+    while (!ended) {
+      const visitKey = `${cell.x},${cell.y},${dir}`;
+      if (visited.has(visitKey)) {
+        finishBeam(color, segments, dir, segCells, "loop", segCells.length > 0);
+        ended = true;
+        break;
+      }
+      visited.add(visitKey);
+
+      if (bounces > maxBounces) {
+        finishBeam(color, segments, dir, segCells, "budget", segCells.length > 0);
+        ended = true;
+        break;
+      }
+
+      if (globalSteps >= TRACE_STEPS) {
+        finishBeam(color, segments, dir, segCells, "budget", segCells.length > 0);
+        ended = true;
+        break;
+      }
+
+      const dv = DIR_VECTOR[dir];
+      const next: Cell = { x: cell.x + dv[0], y: cell.y + dv[1] };
+      globalSteps++;
+
+      if (isOutOfBounds(next, level.grid.w, level.grid.h)) {
+        finishBeam(color, segments, dir, segCells, "out", true);
+        ended = true;
+        break;
+      }
+
+      const nextKey = cellKey(next);
+      if (walls.has(nextKey)) {
+        finishBeam(color, segments, dir, segCells, "wall", true);
+        ended = true;
+        break;
+      }
+
+      // step 6: record cell first, then judge event
+      segCells.push(next);
+
+      const piece = pieceByKey.get(nextKey);
+      if (piece) {
+        if (piece.kind === "mirror") {
+          const newDir = reflect(dir, orientOf(piece.rotation));
+          if (newDir === null) {
+            const cellsBefore = segCells.slice(0, -1);
+            finishBeam(color, segments, dir, cellsBefore, "wall", true);
+            ended = true;
+            break;
+          }
+          if (newDir === dir) {
+            // Parallel pass-through on "—" or "|": no bounce, no segment break.
+            cell = next;
+            continue;
+          }
+          const cellsBeforeMirror = segCells.slice(0, -1);
+          segments.push({ dir, cells: cellsBeforeMirror });
+          bounces++;
+          dir = newDir;
+          segCells = [];
+          cell = next;
+          continue;
+        }
+
+        if (piece.kind === "prism") {
+          const cellsBeforePrism = segCells.slice(0, -1);
+          segments.push({ dir, cells: cellsBeforePrism });
+          // 入射束在棱镜处终止（"prism"），路径要留在 beams 里，否则画面上看不到光源到棱镜这段
+          finishBeam(color, segments, dir, [], "prism", false);
+          ended = true;
+
+          if (ignoreColor) {
+            enqueueOrCap([{ cell: next, dir, color }]);
+          } else {
+            const left = ((dir + 3) % 4) as Dir;
+            const right = ((dir + 1) % 4) as Dir;
+            enqueueOrCap([
+              { cell: next, dir, color: "red" },
+              { cell: next, dir: left, color: "green" },
+              { cell: next, dir: right, color: "blue" },
+            ]);
+          }
+          break;
+        }
+
+        if (piece.kind === "slit") {
+          if (ignoreColor || color === piece.passColor) {
+            // pass through: keep slit cell in segCells
+            cell = next;
+            continue;
+          }
+          const cellsBeforeSlit = segCells.slice(0, -1);
+          finishBeam(color, segments, dir, cellsBeforeSlit, "slit", true);
+          ended = true;
+          break;
+        }
+      }
+
+      const targetIndices = targetIndexByKey.get(nextKey);
+      if (targetIndices && targetIndices.length > 0) {
+        for (const ti of targetIndices) {
+          landedByTarget[ti]!.push(color);
+        }
+        const cellsBeforeTarget = segCells.slice(0, -1);
+        finishBeam(color, segments, dir, cellsBeforeTarget, "target", true);
+        ended = true;
+        break;
+      }
+
+      if (sourceCells.has(nextKey)) {
+        // pass through source cell
+        cell = next;
+        continue;
+      }
+
+      // normal empty cell
+      cell = next;
+      continue;
+    }
+
+    if (!ended) {
+      // Defensive fallback; should not be reached.
+      finishBeam(color, segments, dir, segCells, "budget", true);
+    }
+  }
+
+  const hits: TargetHit[] = level.targets.map((t, i) => {
+    const landed = landedByTarget[i]!;
+    const actual = mixColors(landed);
+    let reason: TargetHit["reason"];
+    let matched: boolean;
+    if (landed.length === 0) {
+      reason = "none";
+      matched = false;
+    } else if (actual === null) {
+      reason = "invalid-mix";
+      matched = false;
+    } else if (ignoreColor) {
+      reason = "matched";
+      matched = true;
+    } else if (actual !== t.color) {
+      reason = "color-mismatch";
+      matched = false;
+    } else {
+      reason = "matched";
+      matched = true;
+    }
+    return {
+      targetIndex: i,
+      required: t.color,
+      beams: landed.length,
+      landed,
+      actual,
+      reason,
+      matched,
+    };
+  });
+
+  const assumed: TraceResult["assumed"] = ignoreColor ? "colorblind" : "strict";
+  const solved = level.targets.length > 0 && hits.every((h) => h.matched);
+
+  return { beams: beamsOut, hits, solved, assumed };
 }
