@@ -6,6 +6,7 @@
  */
 
 import { RULESET_VERSION, type Level } from "../core/index.ts";
+import { GENERATED_LEVELS } from "./levels.generated.ts";
 
 export const PLACEHOLDER_LEVEL: Level = {
   id: "smoke-01",
@@ -27,5 +28,7 @@ export const PLACEHOLDER_LEVEL: Level = {
   solution: [],
 };
 
-/** TODO(填肉)：真实关卡由生成器产出后按章导入 */
-export const CHAPTERS: readonly (readonly Level[])[] = [[PLACEHOLDER_LEVEL]];
+/** 五章关卡：由 `npm run produce` 产出（tools/produce.ts → levels.generated.ts） */
+export const CHAPTERS: readonly (readonly Level[])[] = [1, 2, 3, 4, 5].map((chapter) =>
+  GENERATED_LEVELS.filter((level) => level.chapter === chapter),
+);

@@ -12,7 +12,8 @@
     "test": "vitest run",
     "gen": "node tools/generate.ts",
     "score": "node tools/score.ts",
-    "check:node": "node tools/score.ts --selftest"
+    "check:node": "node tools/score.ts --selftest",
+    "produce": "node tools/produce.ts"
   },
   "engines": {
     "node": ">=22.6"

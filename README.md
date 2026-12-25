@@ -80,4 +80,7 @@ npm run preview    # http://127.0.0.1:5311 预览构建产物
 - 2026-12-25：**求解器（成本有界 Dijkstra + 光束格剪枝）+ 生成器 v1（红光镜面关）+ 打分器双尺子**（`cd59bea`/`550bcac`）。
 - 2026-12-25：**生成器 v2**：白光进棱镜（第 2 章）、多目标异色、parRange/pieceRange 设计意图区间、
   `requireColorGate`（颜色机制放行后必须无解）；狭缝预算已支持但"必须用狭缝"的关待多光路构造（docs/03 §10.3）。
-- 下一步：拿厂商模型清单 + API 写 `docs/模型分配表.md`，然后按 `docs/01_50关难度曲线草案.md` 生产 50 关。
+- 2026-12-25：**50 关产出（v0）**：`npm run produce`（`tools/produce.ts`）按 docs/01 §5 的逐关意图跑 2000+ 候选 → 打分 → 择优 → 写
+  `src/levels/levels.generated.ts`；50 关全部"重放解 = par 且通关"，第 3 章 4 关起 7 关过颜色硬闸，
+  `tests/levels.test.ts` 当验收闸（93 tests 全绿）。实测 par 只到 1~6，曲线已按实测校准为 v0.1（长链构造进 backlog）。
+- 下一步：模型分配表（等厂商清单 + API）；长链构造 / 狭缝承重 / 双光源三件 backlog；美术与 UI。

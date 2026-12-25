@@ -2,6 +2,17 @@
 
 这些脚本**不进游戏包**，只在开发机上跑：
 
+## 50 关生产（本阶段主入口）
+
+```bash
+npm run produce
+```
+
+- 输入：`tools/produce.ts` 的 `CHAPTER_DEFS`（docs/01 §5 逐关意图：par / 镜片 / 棱镜 / 冗余 / 目标数）
+- 过程：每关 24 个候选（最多 3 组盐重试；第 3 章 4 关起再跑 14 个带颜色硬闸的候选）→ 打分 → 取 par 最贴近意图者
+- 输出：`src/levels/levels.generated.ts`（50 关，含 solution 与 par）；验收闸 `tests/levels.test.ts`
+- 实测：全量 ~3 分钟；par 上限 ~6（长链构造尚缺，见 docs/03 §10）
+
 | 脚本 | 职责 | 现在状态 |
 |---|---|---|
 | `lib/solver.ts` | 成本有界 Dijkstra 求解器（光束格剪枝）：算 par、验有解、跑第二把尺子 | 已实现（`tests/solver.test.ts` 16 条） |
