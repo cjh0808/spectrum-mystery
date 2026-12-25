@@ -1,0 +1,112 @@
+/**
+ * 动作空间的契约测试 —— 合法动作只有这里说了算，游戏与求解器共用。
+ */
+
+import { describe, expect, it } from "vitest";
+import {
+  applyMove,
+  createState,
+  legalMoves,
+  remainingBudget,
+  stepCost,
+  type Move,
+} from "../src/core/index.ts";
+import type { Level } from "../src/core/types.ts";
+
+const level: Level = {
+  id: "t-01",
+  chapter: 0,
+  title: "测试用 4×4 空场",
+  rulesetVersion: "test",
+  grid: { w: 4, h: 4 },
+  walls: [],
+  sources: [{ cell: { x: 0, y: 0 }, dir: 0, color: "red" }],
+  targets: [{ cell: { x: 3, y: 3 }, color: "red" }],
+  fixedPieces: [{ kind: "mirror", cell: { x: 1, y: 1 }, rotation: 0 }],
+  budget: { mirrors: 1, prisms: 1, slits: 1 },
+  par: 0,
+  solution: [],
+};
+
+const placeMoves = (moves: Move[]): Move[] => moves.filter((m) => m.kind === "place");
+
+describe("legalMoves", () => {
+  it("空格 × 有配额的种类：4×4 去掉光源/目标/预置物 = 13 格 × 3 种", () => {
+    const state = createState(level);
+    const placements = placeMoves(legalMoves(level, state));
+    // 13 格 × (mirror 1 + prism 1 + slit 1) = 39
+    expect(placements).toHaveLength(39);
+    expect(placements.every((m) => m.kind === "place")).toBe(true);
+    const kinds = new Set(placements.map((m) => (m.kind === "place" ? m.piece.kind : "")));
+    expect([...kinds].sort()).toEqual(["mirror", "prism", "slit"]);
+  });
+
+  it("预算用尽后不再给出该种类的摆放动作", () => {
+    const s0 = createState(level);
+    const s1 = applyMove(level, s0, { kind: "place", piece: { kind: "mirror", cell: { x: 2, y: 2 }, rotation: 0 } });
+    expect(remainingBudget(level, s1.pieces).mirrors).toBe(0);
+    const kinds = new Set(
+      placeMoves(legalMoves(level, s1)).map((m) => (m.kind === "place" ? m.piece.kind : "")),
+    );
+    expect(kinds.has("mirror")).toBe(false);
+    expect(kinds.has("slit")).toBe(true);
+  });
+
+  it("已有物件只给转与回收；棱镜不出现 rotate", () => {
+    const s = applyMove(level, createState(level), {
+      kind: "place",
+      piece: { kind: "prism", cell: { x: 2, y: 0 } },
+    });
+    const moves = legalMoves(level, s);
+    expect(moves.some((m) => m.kind === "rotate")).toBe(false);
+    expect(moves.some((m) => m.kind === "remove")).toBe(true);
+  });
+});
+
+describe("计步口径", () => {
+  it("摆 1 / 转 1 / 回收 0", () => {
+    expect(stepCost({ kind: "place", piece: { kind: "mirror", cell: { x: 0, y: 0 }, rotation: 0 } })).toBe(1);
+    expect(stepCost({ kind: "rotate", cell: { x: 0, y: 0 } })).toBe(1);
+    expect(stepCost({ kind: "remove", cell: { x: 0, y: 0 } })).toBe(0);
+  });
+
+  it("转 4 下滑回原朝向，但花 4 步（口径只认操作次数）", () => {
+    let s = applyMove(level, createState(level), {
+      kind: "place",
+      piece: { kind: "mirror", cell: { x: 2, y: 2 }, rotation: 0 },
+    });
+    for (let i = 0; i < 4; i++) s = applyMove(level, s, { kind: "rotate", cell: { x: 2, y: 2 } });
+    const piece = s.pieces.find((p) => p.cell.x === 2 && p.cell.y === 2);
+    expect(piece).toMatchObject({ kind: "mirror", rotation: 0 });
+    expect(s.steps).toBe(5);
+  });
+
+  it("狭缝转一下轮换放行色", () => {
+    let s = applyMove(level, createState(level), {
+      kind: "place",
+      piece: { kind: "slit", cell: { x: 2, y: 2 }, passColor: "red" },
+    });
+    s = applyMove(level, s, { kind: "rotate", cell: { x: 2, y: 2 } });
+    expect(s.pieces[0]).toMatchObject({ kind: "slit", passColor: "green" });
+  });
+
+  it("回收不涨步数，也不留残渣", () => {
+    let s = createState(level);
+    s = applyMove(level, s, { kind: "place", piece: { kind: "mirror", cell: { x: 2, y: 2 }, rotation: 0 } });
+    s = applyMove(level, s, { kind: "remove", cell: { x: 2, y: 2 } });
+    expect(s.steps).toBe(1);
+    expect(s.pieces).toHaveLength(0);
+  });
+});
+
+describe("状态派生", () => {
+  it("改状态会清空 lastTrace，避免读到过期判定", () => {
+    const s = createState(level);
+    expect(s.lastTrace).toBeNull();
+    const t = applyMove(level, { ...s, lastTrace: null }, {
+      kind: "place",
+      piece: { kind: "mirror", cell: { x: 2, y: 2 }, rotation: 0 },
+    });
+    expect(t.lastTrace).toBeNull();
+  });
+});

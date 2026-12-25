@@ -1,63 +1,15 @@
 /**
- * 领域类型 —— 全项目唯一的"关卡长什么样"的定义。
+ * 领域类型 —— 唯一的"语言定义"。此处只允许出现类型与常量：
+ * 不放逻辑、不放 I/O、不碰 DOM。改动必须同步 docs/03_判定契约.md 与 RULESET_VERSION。
  *
- * 铁律：这个文件只能有类型和纯数据常量，不能有判定逻辑、不能碰 DOM。
- * 游戏（src/）、生成器（tools/）、测试（tests/）都从这里取类型，所以三者对
- * "一个格子是什么"永远不会有两种理解 —— 这是"求解器与游玩判定永不漂移"的地基。
+ * 坐标系（2026-12-25 拍板）：屏幕坐标，x 向右、y 向下；物件恒在格心，
+ * 光沿格心→格心的整数直线传播。
  */
 
-/** 方向：0=东 1=南 2=西 3=北（屏幕坐标，y 轴向下，顺时针编号） */
+/** 方向索引：0 东 / 1 南 / 2 西 / 3 北（顺时针递增） */
 export type Dir = 0 | 1 | 2 | 3;
-
-/** 光色：三原色 + 三种叠加色 + 白（三色同斑） */
-export type Color = "red" | "green" | "blue" | "yellow" | "cyan" | "magenta" | "white";
-
-/** 镜面朝向：`/` `\` 是 45° 斜面，`—` `|` 是平/竖面（把光原路打回） */
-export type MirrorOrient = "/" | "\\" | "—" | "|";
-
-/** 网格坐标：整数格，左上角为 (0,0) */
-export interface Cell {
-  readonly x: number;
-  readonly y: number;
-}
-
-/** 光源：从某格朝某方向射出一束单色光（白光源出去也是白光，要棱镜才分色） */
-export interface LightSource extends Cell {
-  readonly dir: Dir;
-  readonly color: Color;
-}
-
-/** 目标光斑：要亮成某种颜色。光斑吸光，可接多束并按叠加表合成 */
-export interface Target extends Cell {
-  readonly color: Color;
-}
-
-/** 场上预置、玩家转不动的镜面（做"题目已给一半"用） */
-export interface FixedMirror extends Cell {
-  readonly orient: MirrorOrient;
-}
-
-/** 一关的全部数据。关卡是数据不是代码 —— 生成器直接吐这个结构 */
-export interface Level {
-  readonly id: string;
-  readonly chapter: number;
-  readonly title: string;
-  readonly grid: { readonly w: number; readonly h: number };
-  readonly walls: readonly Cell[];
-  readonly sources: readonly LightSource[];
-  readonly targets: readonly Target[];
-  readonly fixedMirrors: readonly FixedMirror[];
-  /** 玩家开局就有的镜片/棱镜/狭缝数量（含冗余），摆放不消耗，只有步数计 */
-  readonly budget: {
-    readonly mirrors: number;
-    readonly prisms: number;
-    readonly slits: number;
-  };
-  /** 求解器算出的最短步数（摆 1 次 = 1 步，转 1 次 = 1 步） */
-  readonly par: number;
-}
-
-/** 纯数据：方向 -> 单位向量。判定要用，但不含任何规则 */
+export const DIRS: readonly Dir[] = [0, 1, 2, 3];
+export const DIR_NAME: Readonly<Record<Dir, string>> = { 0: "东", 1: "南", 2: "西", 3: "北" };
 export const DIR_VECTOR: Readonly<Record<Dir, readonly [number, number]>> = {
   0: [1, 0],
   1: [0, 1],
@@ -65,5 +17,103 @@ export const DIR_VECTOR: Readonly<Record<Dir, readonly [number, number]>> = {
   3: [0, -1],
 };
 
-/** 四个方向的枚举顺序，渲染与遍历共用 */
-export const DIRS: readonly Dir[] = [0, 1, 2, 3];
+/** 三原色。光束与目标只会是这七种颜色之一。 */
+export type PrimaryColor = "red" | "green" | "blue";
+export type Color = PrimaryColor | "yellow" | "cyan" | "magenta" | "white";
+
+/**
+ * 镜面朝向（字符只用于关卡 JSON 的可读性，core 内部一律用 Rotation 整数）。
+ * "/" 与 "\\" 是斜镜，"—" 与 "|" 是平/竖镜（光束平行时会穿过，见 rules.reflect）。
+ */
+export type MirrorOrient = "/" | "\\" | "—" | "|";
+/** 顺时针旋转 90° 的循环顺序（rules.rotateCW 即取其下一个） */
+export const MIRROR_ORDER: readonly MirrorOrient[] = ["/", "\\", "—", "|"];
+/** 旋转档位，等于 MIRROR_ORDER 的下标 */
+export type Rotation = 0 | 1 | 2 | 3;
+
+export interface Cell {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface GridSize {
+  readonly w: number;
+  readonly h: number;
+}
+
+/** 关卡棋盘上限（渲染与生成器共用，禁止再写字面量 10） */
+export const MAX_GRID = 10;
+
+export interface LightSource {
+  readonly cell: Cell;
+  readonly dir: Dir;
+  readonly color: Color;
+}
+
+export interface Target {
+  readonly cell: Cell;
+  /** 必须精确匹配的颜色 */
+  readonly color: Color;
+}
+
+/**
+ * 玩家可摆放的三类物件。
+ * - mirror：可转（4 档）
+ * - prism：不可转，扇出形状固定（红直行、绿左偏、蓝右偏）
+ * - slit：不可转，"点一下"轮换放行颜色 red→green→blue
+ */
+export interface MirrorPiece {
+  readonly kind: "mirror";
+  readonly cell: Cell;
+  readonly rotation: Rotation;
+}
+export interface PrismPiece {
+  readonly kind: "prism";
+  readonly cell: Cell;
+}
+export interface SlitPiece {
+  readonly kind: "slit";
+  readonly cell: Cell;
+  readonly passColor: PrimaryColor;
+}
+export type PlacedPiece = MirrorPiece | PrismPiece | SlitPiece;
+export type PieceKind = PlacedPiece["kind"];
+export const PIECE_KINDS: readonly PieceKind[] = ["mirror", "prism", "slit"];
+
+export interface Budget {
+  readonly mirrors: number;
+  readonly prisms: number;
+  readonly slits: number;
+}
+
+export interface Level {
+  readonly id: string;
+  readonly chapter: number;
+  readonly title: string;
+  /** 规则版本：规则一改、旧关卡 par 全部作废，靠它检测 */
+  readonly rulesetVersion: string;
+  readonly grid: GridSize;
+  readonly walls: readonly Cell[];
+  readonly sources: readonly LightSource[];
+  readonly targets: readonly Target[];
+  /** 预置物：锁死不可动、不占预算、不计步 */
+  readonly fixedPieces: readonly PlacedPiece[];
+  readonly budget: Budget;
+  /** 最少总步数（摆 1 步 / 转 1 步 / 回收 0 步），由求解器算出 */
+  readonly par: number;
+  /** 生成器给出的一组最优解，用于 par 自检（见 tools/score.ts） */
+  readonly solution: readonly PlacedPiece[];
+}
+
+/** 整数键：求解器里避免每个格点都 new 一个对象 */
+export function cellIndex(cell: Cell, w: number): number {
+  return cell.y * w + cell.x;
+}
+
+export function cellFromIndex(index: number, w: number): Cell {
+  return { x: index % w, y: Math.floor(index / w) };
+}
+
+export function sameCell(a: Cell, b: Cell): boolean {
+  return a.x === b.x && a.y === b.y;
+}

@@ -1,13 +1,22 @@
 /**
- * 单指操作 —— 2026-12-25 锁定：点一下 = 顺时针转 90°，点 4 下回原位。
+ * 单指操作 —— 点一下 = 顺时针转 90°（镜面）；狭缝 = 轮换颜色；棱镜不可转。
  *
  * 约束：
  *   - 只有"点"这一种手势（不做拖拽、不做反向按钮、不做单步撤销）
- *   - 命中判定用格子，不用像素距离；手指粗的容错在渲染层用热区解决
- *   - 误点不罚：最大代价是多点两下
+ *   - 像素 → 格子的映射由渲染层提供（hooks.toCell），本文件不猜坐标系
+ *   - 误点不罚：最大代价是多点两下（回收 0 步）
  */
 
-/** TODO(评审后实现)：返回一个卸载函数，便于切关时摘掉监听 */
-export function attachInput(_canvas: HTMLCanvasElement): () => void {
-  throw new Error("TODO: attachInput 未实现（骨架阶段故意留空）");
+import type { Cell } from "../core/types.ts";
+
+export interface InputHooks {
+  /** 像素坐标 → 格子；落在棋盘外返回 null */
+  readonly toCell: (point: { x: number; y: number }) => Cell | null;
+  /** 点中格子后的回调（摆放 / 旋转 / 回收由上层按 legalMoves 决定） */
+  readonly onTap: (cell: Cell) => void;
+}
+
+/** TODO：实现后返回卸载函数，便于切关时摘掉监听 */
+export function attachInput(_canvas: HTMLCanvasElement, _hooks: InputHooks): () => void {
+  throw new Error("TODO: attachInput 未实现（骨架修订 v1 只定签名）");
 }

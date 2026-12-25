@@ -9,3 +9,4 @@
 
 直接 `node tools/generate.ts` 跑（Node 24 原生剥类型，不需要编译）。
 它们 import 的是 `src/core/`，和游戏用的是同一份判定代码——这是"自动验证"能成立的前提。
+`node tools/score.ts --selftest` 是"Node 原生加载 core"的冒烟证据。

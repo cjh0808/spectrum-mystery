@@ -33,10 +33,10 @@
       /* 竖屏单指：画布自己按设备像素比缩放，CSS 只负责占位 */
       #stage {
         display: block;
-        width: min(100vw, 56.25vh);
-        height: min(100vh, 177.78vw);
-        max-width: 480px;
-        max-height: 853px;
+        width: min(100vw, 56.25vh, 480px);
+        width: min(100vw, 56.25dvh, 480px);
+        aspect-ratio: 9 / 16;
+        height: auto;
         touch-action: none;
       }
     </style>

@@ -1,41 +1,70 @@
 /**
- * 光线追踪 —— 本作的判定核心，全项目只有这一份。
+ * 光线追踪 —— 判定的唯一实现。**游戏与求解器都只调它。**
  *
- * 职责：给一个 Level + 玩家摆好的镜片/棱镜/狭缝，算出所有光束路径、
- *       每个光斑最终是什么颜色、这一关通没通。
+ * 契约（改动必须升级 RULESET_VERSION 并同步 docs/03_判定契约.md）：
+ *   1. 物件恒在格心，光沿格心→格心整数直线走；方向 4 个。
+ *   2. 单束光最多反射 MAX_BOUNCES 次，超限该束作废（不抛异常）。
+ *   3. 两束光交叉互不影响。
+ *   4. 光斑吸光：到达即停止该束，不继续传播。
+ *   5. 光束数上限 MAX_BEAMS、步进上限 TRACE_STEPS，超限按"作废"处理。
+ *   6. solved = 每个 targets 都被命中且颜色精确匹配（beams 之和再按叠色表合成）。
+ *   7. opts.ignoreColor = 难度方法论里的"无视颜色"那把尺子：叠色恒真、棱镜不分叉。
  *
- * 约束：
- *   - 纯函数，不碰 DOM、不读全局状态（生成器要在 Node 里跑它几千次）
- *   - 光路按整格推进，反射落在格边界（与表现层解耦）
- *   - 反射上限 MAX_BOUNCES，超限的光束按"作废"处理，不许抛异常
+ * 现状：类型与契约已定稿，实现留空（骨架修订 v1 的边界）。
  */
 
-import type { Cell, Color, Dir, Level } from "./types.ts";
+import type { Cell, Color, Dir, Level, PlacedPiece } from "./types.ts";
 
-/** 一束光的完整路径（按经过的格子记录，渲染直接拿来画） */
+/** 一段直线：从某格沿 dir 走到下一事件点（含起点格，不含终点格） */
+export interface Segment {
+  readonly dir: Dir;
+  readonly cells: readonly Cell[];
+}
+
+export type BeamEndReason =
+  | "target" // 落靶被吸收
+  | "out" // 出界
+  | "loop" // 回到走过的位置（环）
+  | "source" // 被打回光源，作废
+  | "budget" // 反射次数 / 步进预算耗尽
+  | "beam-cap"; // 光束数超上限
+
 export interface Beam {
   readonly color: Color;
-  readonly cells: readonly Cell[];
-  readonly dir: Dir;
+  readonly segments: readonly Segment[];
+  readonly endReason: BeamEndReason;
 }
 
-/** 判定结果 */
+export interface TargetHit {
+  readonly targetIndex: number;
+  readonly required: Color;
+  /** 落到该光斑的光束数 */
+  readonly beams: number;
+  /** 按叠色表合成后的实际颜色；未命中为 null */
+  readonly actual: Color | null;
+  readonly matched: boolean;
+}
+
+export interface TraceOptions {
+  /** 默认 RULESET_VERSION 对应的 MAX_BOUNCES */
+  readonly maxBounces?: number;
+  /** "无视颜色"尺子：叠色恒真、棱镜只走直行 */
+  readonly ignoreColor?: boolean;
+}
+
 export interface TraceResult {
   readonly beams: readonly Beam[];
-  /** 每个目标光斑实际收到的颜色（没收到光就不在里面） */
-  readonly litTargets: readonly { readonly target: Cell; readonly color: Color }[];
+  /** 与 level.targets 一一对应，未命中的也列出来（省得调用方反查） */
+  readonly hits: readonly TargetHit[];
   readonly solved: boolean;
+  /** 本次判定用的是哪把尺子，防止上层误用 colorblind 结果当通关 */
+  readonly assumed: "strict" | "colorblind";
 }
 
-/** 玩家摆放物（与 Level 里的预置物分开：预置物转不动，玩家的能转） */
-export interface PlacedPiece {
-  readonly kind: "mirror" | "prism" | "slit";
-  readonly cell: Cell;
-  /** mirror: 朝向索引；prism / slit: 旋转次数 0~3 */
-  readonly rotation: number;
-}
-
-/** TODO(评审后实现)：骨架阶段只留签名，故意不写实现 */
-export function trace(_level: Level, _pieces: readonly PlacedPiece[]): TraceResult {
-  throw new Error("TODO: trace 未实现（骨架阶段故意留空）");
+export function trace(
+  _level: Level,
+  _pieces: readonly PlacedPiece[],
+  _opts?: TraceOptions,
+): TraceResult {
+  throw new Error("TODO: trace 未实现 —— 契约见 docs/03_判定契约.md，实现前先读它");
 }

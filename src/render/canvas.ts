@@ -1,12 +1,12 @@
 /**
  * 渲染层 —— 只管画，不管判定。
  *
- * 现在画的是"占位场景"：网格 + 墙 + 光源 + 一条直的占位光 + 目标。
+ * 现在画的是"占位场景"：网格 + 墙 + 光源 + 一条直的占位光 + 目标 + 预置物。
  * 它证明 canvas / 设备像素比 / 配色 / 网格坐标这条链路是通的，
  * 但它画的不是 trace() 的结果（判定还没写）。
  */
 
-import type { Level } from "../core/types.ts";
+import { MAX_GRID, orientOf, type Cell, type Level } from "../core/index.ts";
 
 export interface Viewport {
   readonly canvas: HTMLCanvasElement;
@@ -14,6 +14,8 @@ export interface Viewport {
   resize: () => void;
   readonly tile: () => number;
   readonly origin: () => { x: number; y: number };
+  /** 像素坐标 → 格子；落在棋盘外返回 null（供 InputHooks.toCell 用） */
+  readonly toCell: (point: { x: number; y: number }) => Cell | null;
 }
 
 const BG = "#0b0d12";
@@ -23,47 +25,70 @@ const TARGET = "#e8edf7";
 const BEAM_PLACEHOLDER = "rgba(232,237,247,0.55)";
 const LAMP = "#ffd479";
 
-export function createViewport(canvas: HTMLCanvasElement): Viewport {
+export function createViewport(
+  canvas: HTMLCanvasElement,
+  level: Level,
+  dprOverride?: number,
+): Viewport {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("拿不到 2D context");
 
-  let tile = 32;
+  const { w, h } = level.grid;
+  if (w <= 0 || h <= 0 || w > MAX_GRID || h > MAX_GRID) {
+    throw new Error(`非法的棋盘尺寸: ${w}×${h}（上限 ${MAX_GRID}）`);
+  }
+
+  let tile = 0;
+  let ox = 0;
+  let oy = 0;
 
   const resize = (): void => {
-    const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
-    const cssW = canvas.clientWidth || 360;
-    const cssH = canvas.clientHeight || 640;
+    const cssW = canvas.clientWidth;
+    const cssH = canvas.clientHeight;
+    if (!cssW || !cssH) throw new Error("画布尺寸为 0，无法建立视口");
+
+    const dpr = Math.min(dprOverride ?? (globalThis.devicePixelRatio || 1), 2);
     canvas.width = Math.round(cssW * dpr);
     canvas.height = Math.round(cssH * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // 10×10 格是关卡设计的天花板，按它算格子边长，留 8% 边距
-    tile = Math.floor((Math.min(cssW, cssH) * 0.92) / 10);
+
+    // 棋盘尺寸完全由 level.grid 推导，留 10% 边距
+    tile = Math.floor((Math.min(cssW, cssH) * 0.9) / Math.max(w, h));
+    if (tile <= 0) throw new Error("画布过小，无法容纳棋盘");
+    ox = (cssW - tile * w) / 2;
+    oy = (cssH - tile * h) / 2;
   };
 
   resize();
+
+  const toCell = (point: { x: number; y: number }): Cell | null => {
+    const x = Math.floor((point.x - ox) / tile);
+    const y = Math.floor((point.y - oy) / tile);
+    if (x < 0 || x >= w || y < 0 || y >= h) return null;
+    return { x, y };
+  };
 
   return {
     canvas,
     ctx,
     resize,
     tile: () => tile,
-    origin: () => {
-      const cssW = canvas.clientWidth || 360;
-      const cssH = canvas.clientHeight || 640;
-      return {
-        x: Math.round((cssW - tile * 10) / 2),
-        y: Math.round((cssH - tile * 10) / 2),
-      };
-    },
+    origin: () => ({ x: ox, y: oy }),
+    toCell,
   };
 }
 
-export function drawScene(v: Viewport, level: Level): void {
+export function drawScene(
+  v: Viewport,
+  level: Level,
+  opts?: { showPlaceholderBeam?: boolean },
+): void {
   const { ctx, canvas } = v;
   const t = v.tile();
   const o = v.origin();
-  const cssW = canvas.clientWidth || 360;
-  const cssH = canvas.clientHeight || 640;
+  const { w, h } = level.grid;
+  const cssW = canvas.clientWidth;
+  const cssH = canvas.clientHeight;
 
   ctx.fillStyle = BG;
   ctx.fillRect(0, 0, cssW, cssH);
@@ -71,30 +96,32 @@ export function drawScene(v: Viewport, level: Level): void {
   // 网格（只为看清坐标，不做装饰）
   ctx.strokeStyle = GRID_LINE;
   ctx.lineWidth = 1;
-  for (let i = 0; i <= 10; i++) {
+  for (let i = 0; i <= w; i++) {
     ctx.beginPath();
     ctx.moveTo(o.x + i * t + 0.5, o.y);
-    ctx.lineTo(o.x + i * t + 0.5, o.y + 10 * t);
+    ctx.lineTo(o.x + i * t + 0.5, o.y + h * t);
     ctx.stroke();
+  }
+  for (let i = 0; i <= h; i++) {
     ctx.beginPath();
     ctx.moveTo(o.x, o.y + i * t + 0.5);
-    ctx.lineTo(o.x + 10 * t, o.y + i * t + 0.5);
+    ctx.lineTo(o.x + w * t, o.y + i * t + 0.5);
     ctx.stroke();
   }
 
-  const cx = (c: { x: number }): number => o.x + (c.x + 0.5) * t;
-  const cy = (c: { y: number }): number => o.y + (c.y + 0.5) * t;
+  const cx = (c: Cell): number => o.x + (c.x + 0.5) * t;
+  const cy = (c: Cell): number => o.y + (c.y + 0.5) * t;
 
   // 墙
   ctx.fillStyle = WALL;
-  for (const w of level.walls) {
-    ctx.fillRect(o.x + w.x * t + 2, o.y + w.y * t + 2, t - 4, t - 4);
+  for (const wall of level.walls) {
+    ctx.fillRect(o.x + wall.x * t + 2, o.y + wall.y * t + 2, t - 4, t - 4);
   }
 
   // 光源
   for (const s of level.sources) {
     ctx.beginPath();
-    ctx.arc(cx(s), cy(s), t * 0.24, 0, Math.PI * 2);
+    ctx.arc(cx(s.cell), cy(s.cell), t * 0.24, 0, Math.PI * 2);
     ctx.fillStyle = LAMP;
     ctx.fill();
   }
@@ -102,20 +129,68 @@ export function drawScene(v: Viewport, level: Level): void {
   // 目标光斑
   for (const g of level.targets) {
     ctx.beginPath();
-    ctx.arc(cx(g), cy(g), t * 0.2, 0, Math.PI * 2);
+    ctx.arc(cx(g.cell), cy(g.cell), t * 0.2, 0, Math.PI * 2);
     ctx.strokeStyle = TARGET;
     ctx.lineWidth = 2;
     ctx.stroke();
   }
 
-  // 占位光：一条直的光带（不是判定结果，判定还没写）
-  const src = level.sources[0];
-  if (src) {
+  // 预置物：镜子画斜线、棱镜画三角形、狭缝画双竖线
+  ctx.lineWidth = Math.max(1, t * 0.06);
+  for (const piece of level.fixedPieces) {
+    const x0 = o.x + piece.cell.x * t;
+    const y0 = o.y + piece.cell.y * t;
+    const pad = t * 0.2;
     ctx.beginPath();
-    ctx.moveTo(cx(src), cy(src));
-    ctx.lineTo(o.x + 10 * t, cy(src));
-    ctx.strokeStyle = BEAM_PLACEHOLDER;
-    ctx.lineWidth = Math.max(2, t * 0.08);
+    switch (piece.kind) {
+      case "mirror": {
+        ctx.strokeStyle = WALL;
+        const orient = orientOf(piece.rotation);
+        if (orient === "/") {
+          ctx.moveTo(x0 + pad, y0 + t - pad);
+          ctx.lineTo(x0 + t - pad, y0 + pad);
+        } else if (orient === "\\") {
+          ctx.moveTo(x0 + pad, y0 + pad);
+          ctx.lineTo(x0 + t - pad, y0 + t - pad);
+        } else if (orient === "—") {
+          ctx.moveTo(x0 + pad, y0 + t / 2);
+          ctx.lineTo(x0 + t - pad, y0 + t / 2);
+        } else {
+          ctx.moveTo(x0 + t / 2, y0 + pad);
+          ctx.lineTo(x0 + t / 2, y0 + t - pad);
+        }
+        break;
+      }
+      case "prism": {
+        ctx.strokeStyle = LAMP;
+        ctx.moveTo(x0 + t / 2, y0 + pad);
+        ctx.lineTo(x0 + t - pad, y0 + t - pad);
+        ctx.lineTo(x0 + pad, y0 + t - pad);
+        ctx.closePath();
+        break;
+      }
+      case "slit": {
+        ctx.strokeStyle = TARGET;
+        ctx.moveTo(x0 + t * 0.35, y0 + pad);
+        ctx.lineTo(x0 + t * 0.35, y0 + t - pad);
+        ctx.moveTo(x0 + t * 0.65, y0 + pad);
+        ctx.lineTo(x0 + t * 0.65, y0 + t - pad);
+        break;
+      }
+    }
     ctx.stroke();
+  }
+
+  // 占位光：一条直的光带（不是判定结果，仅显式请求时画）
+  if (opts?.showPlaceholderBeam === true) {
+    const src = level.sources[0];
+    if (src) {
+      ctx.beginPath();
+      ctx.moveTo(cx(src.cell), cy(src.cell));
+      ctx.lineTo(o.x + w * t, cy(src.cell));
+      ctx.strokeStyle = BEAM_PLACEHOLDER;
+      ctx.lineWidth = Math.max(2, t * 0.08);
+      ctx.stroke();
+    }
   }
 }
