@@ -1,0 +1,22 @@
+{
+  "name": "spectrum-mystery",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "description": "光谱迷踪 · Spectrum —— 乐信圣文比赛参赛作品（连线与路径规划）",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 5311",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "gen": "node tools/generate.ts",
+    "score": "node tools/score.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

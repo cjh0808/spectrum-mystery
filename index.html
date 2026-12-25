@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <title>光谱迷踪 · Spectrum</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0b0d12;
+        --grid: #1d2230;
+        --ink: #e8edf7;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--ink);
+        font: 14px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+        overscroll-behavior: none;
+      }
+      body {
+        display: grid;
+        place-items: center;
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      /* 竖屏单指：画布自己按设备像素比缩放，CSS 只负责占位 */
+      #stage {
+        display: block;
+        width: min(100vw, 56.25vh);
+        height: min(100vh, 177.78vw);
+        max-width: 480px;
+        max-height: 853px;
+        touch-action: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage" aria-label="光谱迷踪游戏画面"></canvas>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
