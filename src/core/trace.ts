@@ -46,7 +46,11 @@ export interface TargetHit {
   readonly landed: readonly Color[];
   /** 按叠色表合成后的颜色；没有光落靶或叠色非法时为 null */
   readonly actual: Color | null;
-  /** 为什么没匹配上：none=没有光到；invalid-mix=颜色组合不成立；color-mismatch=颜色不对 */
+  /**
+   * 判定顺序（写 trace 的人必须按这个顺序赋值）：
+   * landed 为空 → none；合成 null → invalid-mix；actual !== required → color-mismatch；否则 matched。
+   * ignoreColor 的 trace 里 matched 只表示"够得着"，它的 TraceResult **不得**进 isSolved（isSolved 要求 assumed==="strict"）。
+   */
   readonly reason: "matched" | "none" | "invalid-mix" | "color-mismatch";
   readonly matched: boolean;
 }

@@ -110,8 +110,24 @@ function rotatePiece(piece: PlacedPiece): PlacedPiece {
   }
 }
 
+/** 运行时形状闸：TypeScript 只在编译期拦，JS 调用/存档回放/生成器都能塞进畸形值 */
+function assertShape(piece: PlacedPiece): void {
+  if (piece.kind === "mirror") {
+    const r: number = piece.rotation;
+    if (!Number.isInteger(r) || r < 0 || r > 3) {
+      throw new Error(`mirror.rotation 必须是 0..3 的整数，收到 ${String(r)}`);
+    }
+  } else if (piece.kind === "slit") {
+    const c = piece.passColor;
+    if (c !== "red" && c !== "green" && c !== "blue") {
+      throw new Error(`slit.passColor 只能是 red/green/blue，收到 ${String(c)}`);
+    }
+  }
+}
+
 /** 把"这步能不能走"收成一处：legalMoves 只发合法的，applyMove 自己也要再闸一遍 */
 function assertPlaceLegal(level: Level, state: LevelState, piece: PlacedPiece): void {
+  assertShape(piece);
   const { x, y } = piece.cell;
   if (x < 0 || y < 0 || x >= level.grid.w || y >= level.grid.h) {
     throw new Error(`越界：(${x},${y}) 不在 ${level.grid.w}×${level.grid.h} 内`);

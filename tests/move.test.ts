@@ -98,6 +98,22 @@ describe("legalMoves", () => {
     expect(() => applyMove(level, s, { kind: "rotate", cell: { x: 2, y: 0 } })).toThrow(/棱镜不可转/);
     expect(s.steps).toBe(1); // 抛错不动状态
   });
+
+  it("畸形数据进不来：rotation 非 0..3 整数、狭缝给白色都要抛", () => {
+    const s = createState(level);
+    expect(() =>
+      applyMove(level, s, {
+        kind: "place",
+        piece: { kind: "mirror", cell: { x: 2, y: 0 }, rotation: 2.5 as 0 },
+      }),
+    ).toThrow(/0\.\.3 的整数/);
+    expect(() =>
+      applyMove(level, s, {
+        kind: "place",
+        piece: { kind: "slit", cell: { x: 2, y: 0 }, passColor: "white" as "red" },
+      }),
+    ).toThrow(/red\/green\/blue/);
+  });
 });
 
 describe("计步口径", () => {
