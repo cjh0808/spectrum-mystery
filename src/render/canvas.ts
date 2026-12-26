@@ -6,7 +6,15 @@
  * 但它画的不是 trace() 的结果（判定还没写）。
  */
 
-import { MAX_GRID, orientOf, type Cell, type Level, type PlacedPiece } from "../core/index.ts";
+import {
+  MAX_GRID,
+  orientOf,
+  type Beam,
+  type Cell,
+  type Color,
+  type Level,
+  type PlacedPiece,
+} from "../core/index.ts";
 
 export interface Viewport {
   readonly canvas: HTMLCanvasElement;
@@ -128,9 +136,22 @@ function piecePath(
 export interface DrawOptions {
   /** 玩家摆上去的物件（fixedPieces 由 level 自带，不用传） */
   readonly pieces?: readonly PlacedPiece[];
+  /** 判定结果里的光束（按颜色画折线；不传就只画场景） */
+  readonly beams?: readonly Beam[];
   /** 骨架阶段的可视化开关：画一条直光带，证明链路通；不是判定结果 */
   readonly showPlaceholderBeam?: boolean;
 }
+
+/** 七色 → 笔色（美术阶段换主题时只改这张表） */
+const BEAM_HEX: Readonly<Record<Color, string>> = {
+  red: "#ff4d4d",
+  green: "#4dff88",
+  blue: "#4da6ff",
+  yellow: "#ffe14d",
+  cyan: "#4dfff0",
+  magenta: "#ff4dd2",
+  white: "#ffffff",
+};
 
 export function drawScene(v: Viewport, level: Level, opts?: DrawOptions): void {
   const { ctx, canvas } = v;
@@ -199,6 +220,21 @@ export function drawScene(v: Viewport, level: Level, opts?: DrawOptions): void {
     ctx.beginPath();
     piecePath(ctx, piece, o, t);
     ctx.strokeStyle = PLAYER;
+    ctx.stroke();
+  }
+
+  // 判定光束：每段一条折线，按颜色上笔（首末格心连线；格心判定见 docs/03 §2）
+  for (const beam of opts?.beams ?? []) {
+    if (beam.segments.length === 0) continue;
+    ctx.strokeStyle = BEAM_HEX[beam.color];
+    ctx.lineWidth = Math.max(2, t * 0.14);
+    ctx.beginPath();
+    const first = beam.segments[0]?.cells[0];
+    if (first) ctx.moveTo(cx(first), cy(first));
+    for (const seg of beam.segments) {
+      const end = seg.cells[seg.cells.length - 1];
+      if (end) ctx.lineTo(cx(end), cy(end));
+    }
     ctx.stroke();
   }
 

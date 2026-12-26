@@ -216,4 +216,38 @@ describe("drawScene", () => {
       ),
     ).toBe(true);
   });
+
+  it("传了 beams 就按颜色画折线：首格 moveTo、末格 lineTo、段少不报错", () => {
+    const { canvas, ops } = fakeCanvas();
+    const v = createViewport(canvas, LEVEL);
+    const t = v.tile();
+    const o = v.origin();
+    drawScene(v, LEVEL, {
+      beams: [
+        {
+          color: "red",
+          segments: [{ dir: 0, cells: [{ x: 1, y: 4 }, { x: 2, y: 4 }] }],
+          endReason: "wall",
+        },
+        { color: "blue", segments: [], endReason: "beam-cap" },
+      ],
+    });
+    const center = (x: number, y: number): [number, number] => [
+      o.x + (x + 0.5) * t,
+      o.y + (y + 0.5) * t,
+    ];
+    const [sx, sy] = center(1, 4);
+    const [ex, ey] = center(2, 4);
+    expect(
+      ops.some((op) => op.name === "stroke" && op.strokeStyle === "#ff4d4d"),
+    ).toBe(true);
+    expect(ops.some((op) => op.name === "moveTo" && near(op.args[0], sx) && near(op.args[1], sy))).toBe(
+      true,
+    );
+    expect(ops.some((op) => op.name === "lineTo" && near(op.args[0], ex) && near(op.args[1], ey))).toBe(
+      true,
+    );
+    // 空 segments 的束不该产生任何笔触
+    expect(ops.some((op) => op.name === "stroke" && op.strokeStyle === "#4da6ff")).toBe(false);
+  });
 });
