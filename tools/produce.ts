@@ -41,13 +41,15 @@ function pool(
   salt = 0,
 ): Candidate[] {
   const mirrors = intent.mirrors + intent.slack;
+  // 给定装置关必须用白光源（红光源进棱镜不分色），其余关用章节光源
+  const source = intent.source ?? def.source;
   return clean(
     generateBatch(
       {
         chapter,
         grid: def.grid,
         seed: (chapter * 10007 + index * 7919 + salt * 104_729) >>> 0,
-        sourceColors: [def.source],
+        sourceColors: [source],
         targetCount: intent.targets,
         distinctTargetColors: intent.targets > 1,
         budget: { mirrors, prisms: intent.prisms, slits: 0 },
@@ -55,6 +57,7 @@ function pool(
         pieceRange: [1, mirrors],
         parRange: [1, 8],
         allowPrisms: intent.prisms,
+        ...(intent.fixedPrism === true ? { fixedFirstPrism: true, allowPrisms: 1 } : {}),
         preferExtraColors: chapter >= 2 && intent.prisms > 0,
         mixingTargets: intent.mixing ? 1 : 0,
         ...(intent.mixing ? { mixingColors: intent.mixing } : {}),

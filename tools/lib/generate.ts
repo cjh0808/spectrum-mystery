@@ -62,6 +62,11 @@ export interface GenSpec {
   readonly mixingTargets?: number;
   /** 混色靶希望的颜色（按优先级试；空 = 随便黄/洋红/青） */
   readonly mixingColors?: readonly Color[];
+  /**
+   * 给定装置关：把游走摆出的第一片棱镜改成**预置物**（占格、玩家不能摆也不能转），
+   * 玩家只负责用镜面把分出来的侧束并回靶上。用于"第 1 章末演示分色"（docs/04）。
+   */
+  readonly fixedFirstPrism?: boolean;
 }
 
 export interface Candidate {
@@ -147,7 +152,9 @@ function randomWalk(rng: () => number, spec: GenSpec, maxPieces: number): Walk |
   const { w, h } = spec.grid;
   const sourceColors = spec.sourceColors ?? ["red"];
   const source = randomSource(rng, spec.grid, pick(rng, sourceColors));
-  const allowPrisms = Math.min(spec.allowPrisms ?? 0, spec.budget.prisms);
+  // 给定装置关要多造一片"给玩家看的"棱镜，所以游走额度比玩家预算多 1
+  const prismAllowance = spec.budget.prisms + (spec.fixedFirstPrism === true ? 1 : 0);
+  const allowPrisms = Math.min(spec.allowPrisms ?? 0, prismAllowance);
   const allowSlits = Math.min(spec.allowSlits ?? 0, spec.budget.slits);
 
   const path: Cell[] = [];
@@ -521,18 +528,28 @@ function buildCandidate(spec: GenSpec): Candidate | null {
       if (targets === null) continue;
     }
 
-    const walls = randomWalls(rng, spec, reserved, walk.source, targets, pieces);
-    const withTargets: Level = { ...draft, walls, targets };
+    // 给定装置关：把摆出来的第一片棱镜交给关卡（fixedPieces），玩家手里只剩镜面
+    let fixedPieces: readonly PlacedPiece[] = [];
+    let playerPieces: readonly PlacedPiece[] = pieces;
+    if (spec.fixedFirstPrism === true) {
+      const prismIdx = pieces.findIndex((p) => p.kind === "prism");
+      if (prismIdx < 0) continue;
+      fixedPieces = [pieces[prismIdx]!];
+      playerPieces = pieces.filter((_, i) => i !== prismIdx);
+    }
 
-    const knownCost = pieces.reduce((sum, p) => sum + pieceCost(p), 0);
+    const walls = randomWalls(rng, spec, reserved, walk.source, targets, playerPieces);
+    const withTargets: Level = { ...draft, walls, targets, fixedPieces };
+
+    const knownCost = playerPieces.reduce((sum, p) => sum + pieceCost(p), 0);
     if (knownCost > MAX_PAR) continue;
     // 混色关的件数还得过预算（构造侧束会多摆镜子）
     const byKind = { mirror: 0, prism: 0, slit: 0 };
-    for (const p of pieces) byKind[p.kind] += 1;
+    for (const p of playerPieces) byKind[p.kind] += 1;
     if (byKind.mirror > spec.budget.mirrors || byKind.prism > spec.budget.prisms || byKind.slit > spec.budget.slits) {
       continue;
     }
-    const constructed = trace(withTargets, pieces);
+    const constructed = trace(withTargets, playerPieces);
     if (!constructed.solved) continue;
 
     // 反证 par：在 knownCost 上界内搜索，命中即真 par，且已知存在 ≤ knownCost 的解

@@ -108,10 +108,17 @@ export function scoreLevel(
   const replay = replaySolution(level);
   const replayTrace = replay.valid ? safeTrace(level, replay.pieces) : null;
   // 混色关专用：把棱镜预算清零再解一次，证"没有棱镜就通不了"（ignoreColor 闸对复合色靶无效）
+  // 只要这关里有棱镜（玩家能摆的，或关卡预置的"给定装置"），就都得证"没有棱镜通不了"。
+  const hasPrism = level.budget.prisms > 0 || level.fixedPieces.some((p) => p.kind === "prism");
   const prismRequired =
-    strict.solved && strict.par !== null && level.budget.prisms > 0
+    strict.solved && strict.par !== null && hasPrism
       ? (() => {
-          const noPrism: Level = { ...level, budget: { ...level.budget, prisms: 0 } };
+          // 预置棱镜也要一起摘掉：只清预算会留下 given 的那片，等于没消去机制
+          const noPrism: Level = {
+            ...level,
+            budget: { ...level.budget, prisms: 0 },
+            fixedPieces: level.fixedPieces.filter((p) => p.kind !== "prism"),
+          };
           const r = solve(noPrism, { maxCost: strict.par ?? maxCost, maxNodes: 20_000 });
           // 只关心"≤par 内有没有解"：hitCostLimit 表示有更贵的路被挡在门外，不削弱有界证明；
           // 真正的不确定性只有 hitNodeLimit（状态没展开完）

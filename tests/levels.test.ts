@@ -74,6 +74,15 @@ describe("50 关产出", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
+  // 2026-12-26 决定：狭缝从工具条下线（机制被镜面严格支配，见 docs/04 §6）。
+  // 玩法入口关掉了，关卡里就不该再出现狭缝预算——否则玩家看到配额却无处可摆。
+  it("本版不开放狭缝：50 关的 slits 预算必须全为 0，预置物里也不许藏狭缝", () => {
+    for (const level of GENERATED_LEVELS) {
+      expect(level.budget.slits, level.id).toBe(0);
+      expect(level.fixedPieces.some((p) => p.kind === "slit"), level.id).toBe(false);
+    }
+  });
+
   // 布局指纹放过"装饰墙不同、解法逐字节相同"的换皮关（5-1 与 5-5 曾经如此），
   // 所以另立解指纹：同一套动作序列只许出场一次。
   it("解不重复：没有任何两关共用同一套解法", () => {
