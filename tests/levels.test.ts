@@ -2,16 +2,13 @@ import { describe, expect, it } from "vitest";
 import { applyMove, createState, RULESET_VERSION, trace } from "../src/core/index.ts";
 import { GENERATED_LEVELS } from "../src/levels/levels.generated.ts";
 import { CHAPTERS } from "../src/levels/manifest.ts";
+import { CHAPTER_DEFS } from "../tools/lib/intents.ts";
 import { scoreLevel } from "../tools/lib/score.ts";
+import { solve } from "../tools/lib/solver.ts";
 
-/** docs/01 §1 的每章 par 区间（曲线校准前先当硬约束） */
-const PAR_RANGE: readonly (readonly [number, number])[] = [
-  [2, 4],
-  [2, 5],
-  [2, 5],
-  [2, 6],
-  [1, 6],
-];
+/** 每关的设计意图：唯一源 tools/lib/intents.ts（docs/01 §5） */
+const intentOf = (level: (typeof GENERATED_LEVELS)[number]) =>
+  CHAPTER_DEFS[level.chapter - 1]!.intents[Number(level.id.split("-")[1]) - 1]!;
 
 const stepsOf = (level: (typeof GENERATED_LEVELS)[number]): number =>
   level.solution.reduce((sum, m) => sum + (m.kind === "remove" ? 0 : 1), 0);
@@ -43,27 +40,60 @@ describe("50 关产出", () => {
     }
   });
 
-  it("每关 par 落在本章曲线区间，且摆件不超过预算", () => {
+  it("par 是求解器验证过的最优值：par-1 步不可解", () => {
     for (const level of GENERATED_LEVELS) {
-      const [lo, hi] = PAR_RANGE[level.chapter - 1] ?? [1, 20];
-      expect(level.par, level.id).toBeGreaterThanOrEqual(lo);
-      expect(level.par, level.id).toBeLessThanOrEqual(hi);
-      const places = level.solution.filter((m) => m.kind === "place");
-      expect(places.length, level.id).toBeLessThanOrEqual(level.budget.mirrors + level.budget.prisms);
+      if (level.par <= 1) continue;
+      const cheaper = solve(level, { maxCost: level.par - 1, maxNodes: 200_000 });
+      expect(cheaper.solved, `${level.id} 应在 ${level.par - 1} 步内无解`).not.toBe(true);
+    }
+  });
+
+  it("每关 par 与意图偏差 ≤1、摆件按类别不超预算", () => {
+    for (const level of GENERATED_LEVELS) {
+      const intent = intentOf(level);
+      expect(Math.abs(level.par - intent.par), `${level.id} 意图 ${intent.par}`).toBeLessThanOrEqual(1);
+      // 直接按终局 pieces 分类统计
+      let state = createState(level);
+      for (const move of level.solution) state = applyMove(level, state, move);
+      const counts = { mirror: 0, prism: 0, slit: 0 };
+      for (const piece of state.pieces) counts[piece.kind] += 1;
+      expect(counts.mirror, level.id).toBeLessThanOrEqual(level.budget.mirrors);
+      expect(counts.prism, level.id).toBeLessThanOrEqual(level.budget.prisms);
+      expect(counts.slit, level.id).toBeLessThanOrEqual(level.budget.slits);
       for (const m of level.solution) {
         expect(["place", "rotate", "remove"], level.id).toContain(m.kind);
       }
     }
   });
 
-  it("第 3 章 4 关起颜色必须承重（忽略颜色规则不可解）", () => {
-    const gated = GENERATED_LEVELS.filter((l) => l.chapter === 3 && Number(l.id.split("-")[1]) >= 4);
-    expect(gated.length).toBe(7);
-    for (const level of gated) {
-      expect(level.par, level.id).toBeDefined();
-      const score = scoreLevel(level, { maxCost: level.par });
-      expect(score.reasons, level.id).toEqual([]);
-      expect(score.colorRequired, level.id).toBe(true);
+  it("布局跨关不重复（墙/源/靶/预置物指纹唯一）", () => {
+    const keys = GENERATED_LEVELS.map((l) =>
+      JSON.stringify([l.walls, l.sources, l.targets, l.fixedPieces]),
+    );
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("第 2 章起颜色必须承重（忽略颜色规则不可解），第 4 章起必须有墙", () => {
+    const walledInChapter: Record<number, number> = {};
+    for (const level of GENERATED_LEVELS) {
+      const index = Number(level.id.split("-")[1]);
+      // 颜色承重闸只对有色彩的关（有棱镜预算）生效；4-10/5-10 是白靶教学关
+      if (level.chapter >= 2 && level.budget.prisms > 0) {
+        const score = scoreLevel(level, { maxCost: level.par });
+        expect(score.reasons, level.id).toEqual([]);
+        expect(score.colorRequired, level.id).toBe(true);
+        expect(score.blindSolved, level.id).toBe(false);
+      }
+      if (level.chapter >= 4) {
+        expect(level.walls.length, `${level.id} 墙数`).toBeGreaterThan(0);
+      }
+      if (level.walls.length > 0) walledInChapter[level.chapter] = (walledInChapter[level.chapter] ?? 0) + 1;
+      expect(index, level.id).toBeGreaterThanOrEqual(1);
     }
+    // 第 2/3 章的墙是装饰性引入：至少一半关卡带墙
+    expect(walledInChapter[2] ?? 0, "第 2 章带墙关数").toBeGreaterThanOrEqual(5);
+    expect(walledInChapter[3] ?? 0, "第 3 章带墙关数").toBeGreaterThanOrEqual(5);
+    expect(walledInChapter[4], "第 4 章带墙关数").toBe(10);
+    expect(walledInChapter[5], "第 5 章带墙关数").toBe(10);
   });
 });

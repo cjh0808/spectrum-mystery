@@ -8,16 +8,19 @@
 npm run produce
 ```
 
-- 输入：`tools/produce.ts` 的 `CHAPTER_DEFS`（docs/01 §5 逐关意图：par / 镜片 / 棱镜 / 冗余 / 目标数）
-- 过程：每关 24 个候选（最多 3 组盐重试；第 3 章 4 关起再跑 14 个带颜色硬闸的候选）→ 打分 → 取 par 最贴近意图者
+- 输入：`tools/lib/intents.ts` 的 `CHAPTER_DEFS`（docs/01 §5 的**唯一源**：par / 镜片 / 棱镜 / 冗余 / 目标数 / 墙密度）+ `tools/produce.ts` 的流水线
+- 过程：每关 24 个候选（最多 3 组盐重试；第 2 章起再跑 14 个带颜色硬闸的候选）→ 打分 → 取 par 最贴近意图者；
+  第 4 章起**没有墙的候选直接不收**；意图偏差 >1 以非零码退出，不静默落盘
 - 输出：`src/levels/levels.generated.ts`（50 关，含 solution 与 par）；验收闸 `tests/levels.test.ts`
-- 实测：全量 ~3 分钟；par 上限 ~6（长链构造尚缺，见 docs/03 §10）
+- 实测（2026-12-26）：全量 **≈95 s**；50/50 关意图偏差 ≤1；曲线 3.4/3.6/3.8/4.1/4.3；第 4/5 章 10/10 带墙
+- 未实现：色叠加靶（构造器单链单靶）、狭缝承重、双光源——见 docs/01 §5 与 docs/03 §10
 
 | 脚本 | 职责 | 现在状态 |
 |---|---|---|
 | `lib/solver.ts` | 成本有界 Dijkstra 求解器（光束格剪枝）：算 par、验有解、跑第二把尺子 | 已实现（`tests/solver.test.ts` 16 条） |
 | `lib/score.ts` | 严格/无视颜色两把尺子打分 + 硬闸拒绝理由 | 已实现（`tests/generate.test.ts` 覆盖） |
-| `lib/generate.ts` | 随机游走造合法光路 + 反证 par + 硬闸筛选 + 难度降序 | 已实现（v2：棱镜/狭缝/多目标/区间）+ v1 行为兼容 |
+| `lib/generate.ts` | 随机游走造合法光路 + 反证 par + 硬闸筛选 + 难度降序 | 已实现（v2：棱镜/狭缝/多目标/区间/墙）+ v1 行为兼容 |
+| `lib/intents.ts` | 50 关设计意图（par/预算/目标数/墙密度）+ 闸开关 | 已实现（生产脚本与测试的唯一源） |
 | `generate.ts` | 根 CLI 骨架（参数解析） | 未实现 |
 | `score.ts` | 根 CLI 骨架（`--selftest` 冒烟） | 未实现 |
 

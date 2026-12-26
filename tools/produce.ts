@@ -13,87 +13,11 @@
 
 import { writeFileSync } from "node:fs";
 import { generateBatch, type Candidate } from "./lib/generate.ts";
-import { RULESET_VERSION, type Color, type Level } from "../src/core/index.ts";
-
-interface Intent {
-  readonly par: number;
-  /** 镜片预算（不含冗余） */
-  readonly mirrors: number;
-  readonly prisms: number;
-  /** 冗余片数（镜片预算 = mirrors + slack） */
-  readonly slack: number;
-  /** 目标数 */
-  readonly targets: number;
-}
-
-const P = (
-  par: number,
-  mirrors: number,
-  prisms: number,
-  slack: number,
-  targets = 1,
-): Intent => ({ par, mirrors, prisms, slack, targets });
-
-const CHAPTER_DEFS: ReadonlyArray<{
-  readonly name: string;
-  readonly grid: { readonly w: number; readonly h: number };
-  readonly source: Color;
-  readonly intents: readonly Intent[];
-}> = [
-  {
-    name: "窗",
-    grid: { w: 5, h: 5 },
-    source: "red",
-    intents: [
-      P(2, 1, 0, 1), P(3, 2, 0, 1), P(3, 2, 0, 1), P(3, 3, 0, 2), P(3, 2, 0, 1),
-      P(4, 2, 0, 1), P(4, 3, 0, 1), P(4, 3, 0, 1), P(4, 3, 0, 1), P(2, 1, 0, 1),
-    ],
-  },
-  {
-    name: "走廊",
-    grid: { w: 6, h: 6 },
-    source: "white",
-    intents: [
-      P(3, 2, 1, 1), P(3, 1, 1, 1), P(4, 2, 1, 1), P(4, 2, 1, 1, 2), P(4, 2, 1, 1),
-      P(5, 3, 1, 1), P(4, 2, 2, 1), P(5, 4, 1, 1, 2), P(5, 4, 1, 1, 2), P(4, 3, 1, 1),
-    ],
-  },
-  {
-    name: "书房",
-    grid: { w: 6, h: 6 },
-    source: "white",
-    intents: [
-      P(4, 3, 1, 1), P(4, 3, 1, 1), P(5, 3, 1, 1), P(5, 4, 1, 1), P(5, 4, 1, 1, 2),
-      P(5, 4, 1, 1), P(5, 5, 1, 1), P(5, 5, 2, 1, 2), P(5, 2, 1, 0), P(3, 2, 1, 1),
-    ],
-  },
-  {
-    name: "储藏室",
-    grid: { w: 7, h: 7 },
-    source: "white",
-    intents: [
-      P(4, 3, 1, 0), P(4, 3, 1, 0), P(5, 3, 1, 0), P(4, 3, 1, 0), P(5, 4, 1, 0, 2),
-      P(5, 4, 1, 0, 2), P(5, 4, 1, 0), P(5, 4, 1, 0), P(6, 5, 1, 0), P(3, 1, 0, 0),
-    ],
-  },
-  {
-    name: "阁楼",
-    grid: { w: 7, h: 7 },
-    source: "white",
-    intents: [
-      P(5, 3, 1, 0), P(5, 4, 1, 0), P(5, 3, 1, 0), P(5, 4, 1, 0), P(5, 3, 1, 1),
-      P(6, 5, 2, 0, 3), P(6, 4, 2, 0, 3), P(6, 5, 2, 0, 3), P(6, 6, 2, 0, 3), P(2, 1, 1, 0),
-    ],
-  },
-];
+import { RULESET_VERSION, type Level } from "../src/core/index.ts";
+import { CHAPTER_DEFS, gateOf, levelId, type Intent } from "./lib/intents.ts";
 
 const POOL_PER_LEVEL = 6;
 const POOL_MAX_SEED_TRIES = 240;
-/** 第 3 章 4 关起：颜色必须承重（docs/03 §10.5 的显式闸） */
-const gateOf = (chapter: number, index: number): boolean => chapter === 3 && index >= 4;
-
-const levelId = (chapter: number, index: number): string => `${chapter}-${index}`;
-
 /** 布局指纹：墙/源/靶/预置物；跨关去重 */
 const layoutKey = (level: Level): string =>
   JSON.stringify([level.walls, level.sources, level.targets, level.fixedPieces]);
@@ -127,6 +51,7 @@ function pool(
         allowPrisms: intent.prisms,
         preferExtraColors: chapter >= 2 && intent.prisms > 0,
         requireColorGate: gate,
+        wallDensity: intent.wallDensity,
       },
       count,
       { maxSeedTries: POOL_MAX_SEED_TRIES },
@@ -149,6 +74,7 @@ function main(): void {
   }
   const out: Level[] = [];
   const used = new Set<string>();
+  const gaps: string[] = [];
   const started = Date.now();
 
   CHAPTER_DEFS.forEach((def, ci) => {
@@ -157,12 +83,16 @@ function main(): void {
     let ok = 0;
     def.intents.forEach((intent, li) => {
       const index = li + 1;
-      const gate = gateOf(chapter, index);
+      // 颜色承重闸只对有颜色的关有意义：白靶/无棱镜关跳过（否则必空池）
+      const gate = gateOf(chapter) && intent.prisms > 0;
       // 硬闸关更贵：小池；普通关：按意图独立小池（布局不重复由 used 兜底）
       let picked: Candidate | undefined;
       for (let salt = 0; salt < 3; salt += 1) {
         const cands = pool(def, chapter, index, intent, gate, gate ? 14 : POOL_PER_LEVEL * 4, salt);
-        const fresh = cands.filter((c) => !used.has(layoutKey(c.level)));
+        // 第 4 章起墙是承重机制：没有墙的候选不收（2/3 章的墙只是装饰，允许缺）
+        const fresh = cands.filter(
+          (c) => !used.has(layoutKey(c.level)) && (chapter < 4 || c.level.walls.length > 0),
+        );
         const next = bestOf(fresh, intent);
         if (next === undefined) continue;
         if (picked === undefined) picked = next;
@@ -174,6 +104,7 @@ function main(): void {
         if (Math.abs((picked.score.par ?? 0) - intent.par) <= 1) break;
       }
       if (picked === undefined) {
+        gaps.push(`${levelId(chapter, index)}（没产出）`);
         console.error(`  ✗ ${levelId(chapter, index)}：没产出（要么 ${gate ? "带闸 " : ""}池空，要么布局全重复）`);
         return;
       }
@@ -191,6 +122,7 @@ function main(): void {
         },
       };
       const gap = Math.abs((level.par ?? 0) - intent.par);
+      if (gap > 1) gaps.push(`${level.id}（意图 ${intent.par} 实得 ${level.par}）`);
       const pieces = level.solution.filter((m) => m.kind === "place").length;
       console.log(
         `  ${gap === 0 ? "✓" : "△"} ${level.id}  par=${level.par}${gap ? `（意图 ${intent.par}，差 ${gap}）` : ""}` +
@@ -204,6 +136,9 @@ function main(): void {
 
   out.sort((a, b) => a.chapter - b.chapter || Number(a.id.split("-")[1]) - Number(b.id.split("-")[1]));
   if (out.length < 50) console.error(`\n⚠ 还差 ${50 - out.length} 关未产出`);
+  if (gaps.length > 0) {
+    console.error(`\n✗ ${gaps.length} 处没达到意图（par 偏差 ≤1 才允许落盘发布）：\n  ${gaps.join("\n  ")}`);
+  }
 
   const file = `/**
  * 自动生成，别手改 —— 由 \`npm run produce\` 产出（tools/produce.ts）。
@@ -219,6 +154,7 @@ ${out.map((level) => `  ${JSON.stringify(level)},`).join("\n")}
 `;
   writeFileSync(new URL("../src/levels/levels.generated.ts", import.meta.url), file, "utf8");
   console.log(`\n完成：${out.length} 关，${((Date.now() - started) / 1000).toFixed(1)} s`);
+  if (gaps.length > 0) process.exitCode = 1;
 }
 
 main();

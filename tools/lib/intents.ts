@@ -1,0 +1,106 @@
+/**
+ * 逐关设计意图的**唯一源**（docs/01 §5）。
+ *
+ * 生产脚本（tools/produce.ts）与测试（tests/levels.test.ts）都从这里读——
+ * 意图只写一处，测试才能"照意图验收"，而不是拿产出的实测区间回填自证。
+ *
+ * 修改本文件 = 改 50 关的设计意图，必须同步 `npm run produce` 重产并让
+ * `tests/levels.test.ts`（par 偏差 ≤1、机制承重）通过。
+ */
+
+import type { Color } from "../../src/core/index.ts";
+
+export interface Intent {
+  readonly par: number;
+  /** 镜片预算（不含冗余） */
+  readonly mirrors: number;
+  readonly prisms: number;
+  /** 冗余片数（镜片预算 = mirrors + slack） */
+  readonly slack: number;
+  /** 目标数 */
+  readonly targets: number;
+  /** 随机墙密度（0 = 无墙） */
+  readonly wallDensity: number;
+}
+
+export interface ChapterDef {
+  readonly name: string;
+  readonly grid: { readonly w: number; readonly h: number };
+  readonly source: Color;
+  readonly intents: readonly Intent[];
+}
+
+const P = (
+  par: number,
+  mirrors: number,
+  prisms: number,
+  slack: number,
+  targets = 1,
+  wallDensity = 0,
+): Intent => ({ par, mirrors, prisms, slack, targets, wallDensity });
+
+export const CHAPTER_DEFS: readonly ChapterDef[] = [
+  {
+    name: "窗",
+    grid: { w: 5, h: 5 },
+    source: "red",
+    // 教学章：转折、多段；无墙无棱镜
+    intents: [
+      P(2, 1, 0, 1), P(3, 2, 0, 1), P(3, 2, 0, 1), P(3, 3, 0, 2), P(3, 2, 0, 1),
+      P(4, 2, 0, 1), P(4, 3, 0, 1), P(4, 3, 0, 1), P(4, 3, 0, 1), P(2, 1, 0, 1),
+    ],
+  },
+  {
+    name: "走廊",
+    grid: { w: 6, h: 6 },
+    source: "white",
+    // 引入棱镜与目标色；墙密度 0.06 逼出第一处绕行
+    intents: [
+      P(3, 2, 1, 1, 1, 0.06), P(3, 1, 1, 1, 1, 0.06), P(4, 2, 1, 1, 1, 0.06),
+      P(4, 2, 1, 1, 2, 0.06), P(4, 2, 1, 1, 1, 0.06), P(5, 3, 1, 1, 1, 0.06),
+      P(4, 2, 2, 1, 1, 0.06), P(5, 4, 1, 1, 2, 0.06), P(5, 4, 1, 1, 2, 0.06),
+      P(4, 3, 1, 1, 1, 0.06),
+    ],
+  },
+  {
+    name: "书房",
+    grid: { w: 6, h: 6 },
+    source: "white",
+    // 双目标与多镜片；墙 0.08
+    intents: [
+      P(4, 3, 1, 1, 1, 0.08), P(4, 3, 1, 1, 1, 0.08), P(4, 3, 1, 1, 1, 0.08),
+      P(5, 4, 1, 1, 1, 0.08), P(5, 4, 1, 1, 2, 0.08), P(5, 4, 1, 1, 1, 0.08),
+      P(5, 5, 1, 1, 1, 0.08), P(5, 5, 2, 1, 2, 0.08), P(5, 2, 1, 0, 1, 0.08),
+      P(3, 2, 1, 1, 1, 0.08),
+    ],
+  },
+  {
+    name: "储藏室",
+    grid: { w: 7, h: 7 },
+    source: "white",
+    // 绕障章：墙 0.10 是承重机制
+    intents: [
+      P(4, 3, 1, 0, 1, 0.1), P(4, 3, 1, 0, 1, 0.1), P(5, 3, 1, 0, 1, 0.1),
+      P(4, 3, 1, 0, 1, 0.1), P(5, 4, 1, 0, 2, 0.1), P(5, 4, 1, 0, 2, 0.1),
+      P(5, 4, 1, 0, 1, 0.1), P(5, 4, 1, 0, 1, 0.1), P(5, 5, 1, 0, 1, 0.1),
+      P(4, 2, 0, 0, 1, 0.1),
+    ],
+  },
+  {
+    name: "阁楼",
+    grid: { w: 7, h: 7 },
+    source: "white",
+    // 收官章：多目标 + 墙；5-10 白靶两镜一棱，故意"棱镜不用摆"（解里不含棱镜）
+    intents: [
+      P(5, 3, 1, 0, 1, 0.1), P(5, 4, 1, 0, 1, 0.1), P(4, 3, 1, 0, 1, 0.1),
+      P(5, 4, 1, 0, 1, 0.1), P(5, 3, 1, 1, 1, 0.1), P(6, 5, 2, 0, 3, 0.1),
+      P(6, 4, 2, 0, 3, 0.1), P(6, 5, 2, 0, 3, 0.1), P(6, 6, 2, 0, 3, 0.1),
+      P(5, 2, 0, 0, 1, 0.1),
+    ],
+  },
+];
+
+/** 第 2 章起：颜色必须承重（docs/03 §10.5 的显式闸） */
+export const gateOf = (chapter: number): boolean => chapter >= 2;
+
+export const levelId = (chapter: number, index: number): string => `${chapter}-${index}`;
