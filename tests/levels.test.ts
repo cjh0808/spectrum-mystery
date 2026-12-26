@@ -40,7 +40,8 @@ describe("50 关产出", () => {
     }
   });
 
-  it("par 是求解器验证过的最优值：par-1 步不可解", () => {
+  // 这两项要连跑 50 关的最优性反证 / 色盲求解，默认 5s 超时在负载下会崩（实测 5.1s+），显式放宽
+  it("par 是求解器验证过的最优值：par-1 步不可解", { timeout: 120_000 }, () => {
     for (const level of GENERATED_LEVELS) {
       if (level.par <= 1) continue;
       const cheaper = solve(level, { maxCost: level.par - 1, maxNodes: 200_000 });
@@ -73,7 +74,7 @@ describe("50 关产出", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("第 2 章起颜色必须承重（忽略颜色规则不可解），第 4 章起必须有墙", () => {
+  it("第 2 章起颜色必须承重（忽略颜色规则不可解），第 4 章起必须有墙", { timeout: 180_000 }, () => {
     const walledInChapter: Record<number, number> = {};
     const BASIC: readonly string[] = ["red", "green", "blue", "white"];
     for (const level of GENERATED_LEVELS) {

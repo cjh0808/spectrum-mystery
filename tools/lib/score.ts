@@ -47,6 +47,11 @@ export interface LevelScore {
   readonly truncated: boolean;
   /** "颜色机制放行"尺子是否可解（第 3 章硬闸要看它是不是 false） */
   readonly blindSolved: boolean;
+  /**
+   * 色盲尺子这次到底跑了没有。`blind: false` 时它没跑，
+   * 那么 colorRequired / colorTie 只能是 false（"没测"不等于"已证承重"）。
+   */
+  readonly blindTested: boolean;
   readonly reasons: readonly string[];
 }
 
@@ -82,14 +87,17 @@ export function scoreLevel(
   const blindBound = strict.solved && strict.par !== null ? strict.par : maxCost;
   // 生成期色盲尺子可以收紧节点上限：证不出来就当"未证完"拒收（fail-closed），比让单关吃几十秒强
   // `blind: false` 时干脆不跑（生成器未开颜色闸时省掉这一遍 Dijkstra），相关结论全部置 false + null
+  const blindTested = opts.blind !== false;
   const blind =
-    opts.blind === false
+    !blindTested
       ? ({ solved: false, par: null, moves: null, beams: 0, nodes: 0, hitCostLimit: false, hitNodeLimit: false, truncated: false, assumed: "colorblind" } satisfies SolveResult)
       : solve(level, { ignoreColor: true, maxCost: blindBound, maxNodes: opts.blindMaxNodes });
   const truncated = strict.hitNodeLimit || blind.hitNodeLimit;
 
-  const colorRequired = !truncated && strict.solved && !blind.solved;
-  const colorTie = !truncated && strict.solved && blind.solved && blind.par === strict.par;
+  // 没跑色盲尺子就没有"颜色承重"结论：未测 ≠ 已证（曾经这里会把没测当成 true）
+  const colorRequired = blindTested && !truncated && strict.solved && !blind.solved;
+  const colorTie =
+    blindTested && !truncated && strict.solved && blind.solved && blind.par === strict.par;
 
   // 够得着但颜色不对：strict 无解或 blindPar < par
   const colorShortcut =
@@ -129,6 +137,8 @@ export function scoreLevel(
       else if (miss.reason === "color-mismatch") reasons.push(`目标颜色不符（要 ${miss.required}，到的是 ${miss.actual ?? "无"}）`);
       else reasons.push(`目标颜色混错（${miss.actual ?? "非法叠色"}）`);
     }
+    // 严格可解也要记下"颜色机制放行后更便宜"：门禁会据此拒收，诊断信息不能只在无解分支出现
+    if (colorShortcut) reasons.push("存在颜色捷径（颜色机制放行后更便宜）");
   }
 
   return {
@@ -140,6 +150,7 @@ export function scoreLevel(
     colorTie,
     prismRequired,
     blindSolved: blind.solved,
+    blindTested,
     pieces: level.solution.filter((m) => m.kind === "place").length,
     steps: totalCost(level.solution),
     targets: level.targets.length,

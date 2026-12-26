@@ -76,11 +76,16 @@ npm run preview    # http://127.0.0.1:5311 预览构建产物
 - 2026-12-25：骨架搭好（Vite + TS + Canvas 2D，判定留空）。
 - 2026-12-25：**双渠道骨架评审 → 修订 v1**。评审结论 `needs_revision`，已按结论改掉：合法动作空间下沉到 `src/core/move.ts`（游戏与求解器共用 `legalMoves/applyMove/stepCost`）、镜面朝向统一成 `Rotation` 整数 + `MIRROR_ORDER`、`PlacedPiece` 改成判别联合（狭缝带 `passColor`、棱镜不可转）、`Level` 加 `rulesetVersion / solution / fixedPieces`、`Beam` 改分段结构、`trace()` 加 `{maxBounces, ignoreColor}`、新增 `tsconfig.core.json` + 纯度测试 + `npm run check:node`。
 - 2026-12-25：**二轮互审 → 修订 v2**（ruleset 2026-12-25.2）。两渠道都判 `needs_revision`，共 4 条 high 以上：①镜面 90° 循环几何不成立 → 改 45°（`MIRROR_ORDER` 换成 `/ — \ |`）②`applyMove` 只闸配额、不闸位置/存在性 → 补齐并让非法动作 throw ③`hits.actual` 分不清"没光到"与"颜色错"、白光源永远打不中白目标 → 加 `landed/reason`，叠色单色返回自身 ④`Level.solution` 存终局布局推不出步数 → 改 `Move[]`。同时拍板：棱镜对任何颜色都扇出三原色、打墙吸收作废、光源格可穿过。
-- 2026-12-25：**trace 落地**（规则 `2026-12-25.3`，`a296f86`）→ 四轮外部评审收口，`79e1bbc`/`e13d84f`。
+- 2026-12-25：**trace 落地**（`a296f86`；当时记作规则 `2026-12-25.3`，收口时统一回 `2026-12-25.2`，以 `src/core/rules.ts` 的 `RULESET_VERSION` 为准）→ 四轮外部评审收口，`79e1bbc`/`e13d84f`。
 - 2026-12-25：**求解器（成本有界 Dijkstra + 光束格剪枝）+ 生成器 v1（红光镜面关）+ 打分器双尺子**（`cd59bea`/`550bcac`）。
 - 2026-12-25：**生成器 v2**：白光进棱镜（第 2 章）、多目标异色、parRange/pieceRange 设计意图区间、
   `requireColorGate`（颜色机制放行后必须无解）；狭缝预算已支持但"必须用狭缝"的关待多光路构造（docs/03 §10.3）。
 - 2026-12-25：**50 关产出（v0）**：`npm run produce`（`tools/produce.ts`）按 docs/01 §5 的逐关意图跑 2000+ 候选 → 打分 → 择优 → 写
-  `src/levels/levels.generated.ts`；50 关全部"重放解 = par 且通关"，第 3 章 4 关起 7 关过颜色硬闸，
-  `tests/levels.test.ts` 当验收闸（93 tests 全绿）。实测 par 只到 1~6，曲线已按实测校准为 v0.1（长链构造进 backlog）。
+  `src/levels/levels.generated.ts`；50 关全部"重放解 = par 且通关"。
+- 2026-12-25 实测（照抄工具输出，不改口径）：par 只落在 2~5（2×1 / 3×11 / 4×31 / 5×7），章均 3.40 / 3.60 / 4.00 / 4.10 / 4.30；
+  颜色硬闸共 **35** 关（第 2 章起，单色靶关）；第 3 章有 3 关是复合色靶，`ignoreColor` 闸对它们无效，改用"棱镜预算归零后不可解"的替身闸；
+  第 4 章起 19 关全有墙；**狭缝预算与预置物（`fixedPieces`）至今一场没上**，长链构造进 backlog。
+- 2026-12-26：可玩原型接上（`src/game/play.ts` + `src/game/input.ts` + `src/main.ts`）：底部工具条选件、点空格摆放、点已有件转 45°、
+  窗内双击回收（净步数不涨）、步数与 par 实时结算；`tests/play.test.ts` 用 `tap` 把 50 关 solution 一比一重放当回归闸。
+- 2026-12-26：验收闸收紧：14 个测试文件 **118 tests** 全绿；`npm run produce` 在产出不全或未达设计意图时**拒绝落盘**（不再半成品覆盖已提交关卡）。
 - 下一步：模型分配表（等厂商清单 + API）；长链构造 / 狭缝承重 / 双光源三件 backlog；美术与 UI。

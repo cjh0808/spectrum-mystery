@@ -147,6 +147,16 @@ function main(): void {
     console.error(`\n✗ ${gaps.length} 处没达到意图（par 偏差 ≤1 才允许落盘发布）：\n  ${gaps.join("\n  ")}`);
   }
 
+  // 落盘是发布动作：产出不全或没达到意图时一律不写，旧产物原样留着。
+  // 否则一次"半成品重跑"就会静默覆盖已提交的 levels.generated.ts（只靠 exitCode 提醒，CI 之外没人看）。
+  if (out.length < 50 || gaps.length > 0) {
+    console.error(
+      `\n✗ 拒绝落盘：${out.length}/50 关产出、${gaps.length} 处未达意图。\n` +
+        "  请先修生成参数或改意图上限，再重跑 `npm run produce`；src/levels/levels.generated.ts 未被改动。",
+    );
+    process.exit(1);
+  }
+
   const file = `/**
  * 自动生成，别手改 —— 由 \`npm run produce\` 产出（tools/produce.ts）。
  * 依据：docs/01_50关难度曲线草案.md §5 + docs/03_判定契约.md；rulesetVersion ${RULESET_VERSION}
