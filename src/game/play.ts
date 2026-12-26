@@ -37,6 +37,13 @@ export const KIND_NAME: Readonly<Record<PieceKind, string>> = {
   slit: "狭缝",
 };
 
+/**
+ * 工具条上能选的件。狭缝判定层留着（`core` 有实现有测试），但**不进工具条**：
+ * 镜面 1 步就能把错色束转向打墙吃掉，狭缝最便宜 3 步（摆 1 + 转 2），
+ * 在任何最优解里都被镜面严格支配，"必须摆狭缝"的关造不出来（docs/04 §6）。
+ */
+export const PLAY_KINDS: readonly PieceKind[] = ["mirror", "prism"];
+
 export interface Play {
   readonly level: Level;
   readonly state: LevelState;

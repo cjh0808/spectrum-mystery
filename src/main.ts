@@ -5,9 +5,9 @@
  * 这里出现的每个 if 都只能是"怎么显示"，不能是"算不算通关"。
  */
 
-import { PIECE_KINDS, type PieceKind } from "./core/index.ts";
+import { type PieceKind } from "./core/index.ts";
 import { attachInput } from "./game/input.ts";
-import { KIND_NAME, restart, select, start, tap, view, type Play } from "./game/play.ts";
+import { KIND_NAME, PLAY_KINDS, restart, select, start, tap, view, type Play } from "./game/play.ts";
 import { CHAPTERS } from "./levels/manifest.ts";
 import { createViewport, drawScene } from "./render/canvas.ts";
 
@@ -95,13 +95,13 @@ el<HTMLButtonElement>("#reset").addEventListener("click", () => {
 el<HTMLButtonElement>("#prev").addEventListener("click", () => load(index - 1));
 el<HTMLButtonElement>("#next").addEventListener("click", () => load(index + 1));
 
-/** 桌面演示用：方向键切关、1/2/3 选件、R 重置 */
+/** 桌面演示用：方向键切关、1/2 选件、R 重置 */
 globalThis.addEventListener("keydown", (event) => {
   if (event.key === "ArrowLeft") load(index - 1);
   else if (event.key === "ArrowRight") load(index + 1);
   else if (event.key.toLowerCase() === "r") play = restart(play);
-  else if (PIECE_KINDS.some((kind, i) => event.key === String(i + 1) && kind !== undefined)) {
-    const picked = PIECE_KINDS[Number(event.key) - 1];
+  else if (PLAY_KINDS.some((kind, i) => event.key === String(i + 1) && kind !== undefined)) {
+    const picked = PLAY_KINDS[Number(event.key) - 1];
     if (picked !== undefined) play = select(play, picked);
   } else return;
   render();
