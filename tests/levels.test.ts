@@ -75,10 +75,12 @@ describe("50 关产出", () => {
 
   it("第 2 章起颜色必须承重（忽略颜色规则不可解），第 4 章起必须有墙", () => {
     const walledInChapter: Record<number, number> = {};
+    const BASIC: readonly string[] = ["red", "green", "blue", "white"];
     for (const level of GENERATED_LEVELS) {
       const index = Number(level.id.split("-")[1]);
-      // 颜色承重闸只对有色彩的关（有棱镜预算）生效；4-10/5-10 是白靶教学关
-      if (level.chapter >= 2 && level.budget.prisms > 0) {
+      // 颜色承重闸只对单色靶关生效；混色关（复合色靶）不能用 ignoreColor 闸验收（docs/03 §10.5）
+      const composite = level.targets.some((t) => !BASIC.includes(t.color));
+      if (level.chapter >= 2 && level.budget.prisms > 0 && !composite) {
         const score = scoreLevel(level, { maxCost: level.par });
         expect(score.reasons, level.id).toEqual([]);
         expect(score.colorRequired, level.id).toBe(true);

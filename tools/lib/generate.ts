@@ -13,6 +13,7 @@ import {
   DIR_VECTOR,
   MAX_GRID,
   RULESET_VERSION,
+  mixColors,
   orientOf,
   reflect,
   trace,
@@ -57,6 +58,10 @@ export interface GenSpec {
   readonly distinctTargetColors?: boolean;
   /** 硬闸：忽略颜色规则必须**证明**不可解（颜色规则承重），默认 false */
   readonly requireColorGate?: boolean;
+  /** 造几个"两束光汇到同一格"的混色靶（色叠加暗规则），默认 0；>0 时 targetCount 必须为 1 */
+  readonly mixingTargets?: number;
+  /** 混色靶希望的颜色（按优先级试；空 = 随便黄/洋红/青） */
+  readonly mixingColors?: readonly Color[];
 }
 
 export interface Candidate {
@@ -71,6 +76,14 @@ const SLIT_PROB = 0.18;
 const EARLY_STOP_PROB = 0.08;
 /** 超出这个步价就当不可解 reject */
 const MAX_PAR = 20;
+
+/** 把 dir 转到 newDir 的镜面 rotation（找不到返回 null：同轴/反向都转不出来） */
+function rotationFor(dir: Dir, newDir: Dir): Rotation | null {
+  for (const r of [0, 1, 2, 3] as const) {
+    if (reflect(dir, orientOf(r)) === newDir) return r;
+  }
+  return null;
+}
 
 const cellKey = (c: Cell): string => `${c.x},${c.y}`;
 const visitKey = (c: Cell, dir: Dir): string => `${c.x},${c.y},${dir}`;
@@ -282,6 +295,163 @@ function chooseTargets(
   return targets.length === count ? targets : null;
 }
 
+interface Route {
+  readonly pieces: PlacedMirror[];
+  readonly cells: Cell[];
+}
+
+/**
+ * 从 `start`（含起点格与朝向）随机 DFS 走到 `goal` 的**前一步**：沿途在岔格摆转向镜。
+ * 只允许左/右转（镜面转不出反向），避开 `blocked`，不做回头路。
+ * 失败返回 null（这条子束引不到目标格）。
+ */
+function routeTo(
+  rng: () => number,
+  grid: GridSize,
+  start: Cell,
+  startDir: Dir,
+  goal: Cell,
+  blocked: ReadonlySet<string>,
+  maxMirrors: number,
+): Route | null {
+  const visited = new Set<string>([visitKey(start, startDir)]);
+  const pieces: PlacedMirror[] = [];
+  const cells: Cell[] = [start];
+  const dfs = (cell: Cell, dir: Dir, depth: number): boolean => {
+    if (depth > maxMirrors * 8) return false;
+    const [dx, dy] = DIR_VECTOR[dir];
+    const next: Cell = { x: cell.x + dx, y: cell.y + dy };
+    if (next.x < 0 || next.y < 0 || next.x >= grid.w || next.y >= grid.h) return false;
+    if (next.x === goal.x && next.y === goal.y) {
+      cells.push(next);
+      return true;
+    }
+    const k = cellKey(next);
+    if (blocked.has(k) || visited.has(visitKey(next, dir))) return false;
+    visited.add(visitKey(next, dir));
+
+    // 先试转向（更短的路），左右随机排序
+    if (pieces.length < maxMirrors) {
+      const left: Dir = ((dir + 3) % 4) as Dir;
+      const right: Dir = ((dir + 1) % 4) as Dir;
+      const options = rng() < 0.5 ? [left, right] : [right, left];
+      for (const nd of options) {
+        const r = rotationFor(dir, nd);
+        if (r === null) continue;
+        pieces.push({ kind: "mirror", cell: next, rotation: r });
+        cells.push(next);
+        if (dfs(next, nd, depth + 1)) return true;
+        pieces.pop();
+        cells.pop();
+      }
+    }
+    // 再试直行
+    cells.push(next);
+    if (dfs(next, dir, depth + 1)) return true;
+    cells.pop();
+    return false;
+  };
+  return dfs(start, startDir, 0) ? { pieces, cells } : null;
+}
+
+/**
+ * 混色靶构造：白光进棱镜 → 红束直行、另一条侧束（绿左/蓝右）被镜子引回红束路径上的同一格。
+ * 靶放在汇聚格，颜色 = mixColors([红, 侧束色])。构造失败返回 null，不影响普通单链生成。
+ */
+function tryMixing(
+  rng: () => number,
+  spec: GenSpec,
+  walk: Walk,
+): { pieces: PlacedPiece[]; targets: Target[]; path: Cell[] } | null {
+  if (walk.source.color !== "white") return null;
+  const prism = walk.pieces.find((p): p is PlacedPrism => p.kind === "prism");
+  if (prism === undefined) return null;
+  const prismIdx = walk.path.findIndex((c) => cellKey(c) === cellKey(prism.cell));
+  if (prismIdx < 1) return null;
+  const prev = walk.path[prismIdx - 1]!;
+  const inDir = ([0, 1, 2, 3] as const).find((d) => {
+    const [dx, dy] = DIR_VECTOR[d];
+    return prev.x + dx === prism.cell.x && prev.y + dy === prism.cell.y;
+  });
+  if (inDir === undefined) return null;
+
+  // 红束的直行路径（棱镜之后），靶只能落在这些格上
+  const [rdx, rdy] = DIR_VECTOR[inDir];
+  const redLine: Cell[] = [];
+  for (let step = 1; step <= Math.max(spec.grid.w, spec.grid.h); step++) {
+    const c = { x: prism.cell.x + rdx * step, y: prism.cell.y + rdy * step };
+    if (c.x < 0 || c.y < 0 || c.x >= spec.grid.w || c.y >= spec.grid.h) break;
+    redLine.push(c);
+  }
+  if (redLine.length < 2) return null;
+
+  const pieces = new Set<string>([...walk.pieces.map((p) => cellKey(p.cell)), cellKey(walk.source.cell)]);
+  const walkMirrors = walk.pieces.filter((p) => p.kind === "mirror").length;
+  const maxRouteMirrors = Math.min(3, spec.budget.mirrors - walkMirrors);
+  if (maxRouteMirrors < 1) return null;
+
+  // 侧束：绿（左转）/ 蓝（右转）
+  const sideOptions: { dir: Dir; color: PrimaryColor }[] = [
+    { dir: ((inDir + 3) % 4) as Dir, color: "green" },
+    { dir: ((inDir + 1) % 4) as Dir, color: "blue" },
+  ];
+  // 想造的颜色优先（黄 = 红+绿，洋红 = 红+蓝，青 = 绿+蓝 不在此法内）
+  const wanted = spec.mixingColors ?? [];
+  sideOptions.sort((a, b) => {
+    const ca = mixColors(["red", a.color]);
+    const cb = mixColors(["red", b.color]);
+    const wa = ca !== null && wanted.includes(ca) ? 0 : 1;
+    const wb = cb !== null && wanted.includes(cb) ? 0 : 1;
+    return wa - wb;
+  });
+
+  for (const side of sideOptions) {
+    for (let j = redLine.length - 1; j >= 1; j -= 1) {
+      const goal = redLine[j]!;
+      if (pieces.has(cellKey(goal))) continue;
+      // 红束在到达 goal 之前经过的格不能摆任何东西（否则红束被截/改向）；
+      // goal 之后的格无所谓——光已经被靶吸收。
+      const redBlocked = new Set<string>([...pieces, ...redLine.slice(0, j).map(cellKey)]);
+      const route = routeTo(rng, spec.grid, prism.cell, side.dir, goal, redBlocked, maxRouteMirrors);
+      if (route === null) continue;
+      const merged = [...walk.pieces, ...route.pieces];
+      const color = mixColors(["red", side.color]);
+      if (color === null) return null;
+      const level = {
+        ...emptyDraft(spec),
+        walls: [],
+        sources: [walk.source],
+        targets: [{ cell: goal, color }] as Target[],
+      };
+      if (!trace(level, merged).solved) continue;
+      return {
+        pieces: merged,
+        targets: [{ cell: goal, color }],
+        path: [...walk.path, ...route.cells],
+      };
+    }
+  }
+  return null;
+}
+
+/** 供 tryMixing 拼临时 Level 用（真正的 walls/targets 由调用方覆盖） */
+function emptyDraft(spec: GenSpec): Level {
+  return {
+    id: `mix-${String(spec.seed)}`,
+    chapter: spec.chapter,
+    title: "mix",
+    rulesetVersion: RULESET_VERSION,
+    grid: spec.grid,
+    walls: [],
+    sources: [],
+    targets: [],
+    fixedPieces: [],
+    budget: spec.budget,
+    par: 0,
+    solution: [],
+  };
+}
+
 function passesHardGate(score: LevelScore, spec: GenSpec, level: Level): boolean {
   const [parMin, parMax] = spec.parRange ?? [1, MAX_PAR];
   const [pieceMin, pieceMax] = spec.pieceRange ?? [1, spec.maxPieces];
@@ -332,19 +502,37 @@ function buildCandidate(spec: GenSpec): Candidate | null {
       solution: [],
     };
 
-    // 先追一遍无靶布局，拿"光束终止格"当候选靶位
-    const bare = trace(draft, walk.pieces);
-    const occupied = new Set<string>([...walk.pieces.map((p) => cellKey(p.cell)), cellKey(walk.source.cell)]);
-    const loci = targetLoci(bare, draft, occupied);
-    const targets = chooseTargets(rng, loci, spec, targetCount);
-    if (targets === null) continue;
+    const mixing = (spec.mixingTargets ?? 0) > 0 ? tryMixing(rng, spec, walk) : null;
+    // 要求混色靶的关不许回退到普通单链（否则产出的是普通靶，调用方会被骗）
+    if ((spec.mixingTargets ?? 0) > 0 && mixing === null) continue;
+    let targets: Target[] | null;
+    let pieces: readonly PlacedPiece[] = walk.pieces;
+    let reserved: readonly Cell[] = walk.path;
+    if (mixing !== null) {
+      targets = mixing.targets;
+      pieces = mixing.pieces;
+      reserved = mixing.path;
+    } else {
+      // 先追一遍无靶布局，拿"光束终止格"当候选靶位
+      const bare = trace(draft, walk.pieces);
+      const occupied = new Set<string>([...walk.pieces.map((p) => cellKey(p.cell)), cellKey(walk.source.cell)]);
+      const loci = targetLoci(bare, draft, occupied);
+      targets = chooseTargets(rng, loci, spec, targetCount);
+      if (targets === null) continue;
+    }
 
-    const walls = randomWalls(rng, spec, walk.path, walk.source, targets, walk.pieces);
+    const walls = randomWalls(rng, spec, reserved, walk.source, targets, pieces);
     const withTargets: Level = { ...draft, walls, targets };
 
-    const knownCost = walk.pieces.reduce((sum, p) => sum + pieceCost(p), 0);
+    const knownCost = pieces.reduce((sum, p) => sum + pieceCost(p), 0);
     if (knownCost > MAX_PAR) continue;
-    const constructed = trace(withTargets, walk.pieces);
+    // 混色关的件数还得过预算（构造侧束会多摆镜子）
+    const byKind = { mirror: 0, prism: 0, slit: 0 };
+    for (const p of pieces) byKind[p.kind] += 1;
+    if (byKind.mirror > spec.budget.mirrors || byKind.prism > spec.budget.prisms || byKind.slit > spec.budget.slits) {
+      continue;
+    }
+    const constructed = trace(withTargets, pieces);
     if (!constructed.solved) continue;
 
     // 反证 par：在 knownCost 上界内搜索，命中即真 par，且已知存在 ≤ knownCost 的解

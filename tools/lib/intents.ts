@@ -21,6 +21,8 @@ export interface Intent {
   readonly targets: number;
   /** 随机墙密度（0 = 无墙） */
   readonly wallDensity: number;
+  /** 混色靶：要求靶色是这些颜色的叠色（如 yellow = 红+绿），由双光路构造 */
+  readonly mixing?: readonly Color[];
 }
 
 export interface ChapterDef {
@@ -37,7 +39,8 @@ const P = (
   slack: number,
   targets = 1,
   wallDensity = 0,
-): Intent => ({ par, mirrors, prisms, slack, targets, wallDensity });
+  mixing?: readonly Color[],
+): Intent => ({ par, mirrors, prisms, slack, targets, wallDensity, ...(mixing ? { mixing } : {}) });
 
 export const CHAPTER_DEFS: readonly ChapterDef[] = [
   {
@@ -66,9 +69,9 @@ export const CHAPTER_DEFS: readonly ChapterDef[] = [
     name: "书房",
     grid: { w: 6, h: 6 },
     source: "white",
-    // 双目标与多镜片；墙 0.08
+    // 双目标与多镜片；墙 0.08；前 3 关用混色靶（红+绿=黄），引入颜色叠加这条暗规则
     intents: [
-      P(4, 3, 1, 1, 1, 0.08), P(4, 3, 1, 1, 1, 0.08), P(4, 3, 1, 1, 1, 0.08),
+      P(4, 3, 1, 1, 1, 0.08, ["yellow"]), P(4, 3, 1, 1, 1, 0.08, ["yellow"]), P(4, 3, 1, 1, 1, 0.08, ["yellow"]),
       P(5, 4, 1, 1, 1, 0.08), P(5, 4, 1, 1, 2, 0.08), P(5, 4, 1, 1, 1, 0.08),
       P(5, 5, 1, 1, 1, 0.08), P(5, 5, 2, 1, 2, 0.08), P(5, 2, 1, 0, 1, 0.08),
       P(3, 2, 1, 1, 1, 0.08),

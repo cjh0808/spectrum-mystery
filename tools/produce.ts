@@ -50,6 +50,8 @@ function pool(
         parRange: [1, 8],
         allowPrisms: intent.prisms,
         preferExtraColors: chapter >= 2 && intent.prisms > 0,
+        mixingTargets: intent.mixing ? 1 : 0,
+        ...(intent.mixing ? { mixingColors: intent.mixing } : {}),
         requireColorGate: gate,
         wallDensity: intent.wallDensity,
       },
@@ -84,7 +86,8 @@ function main(): void {
     def.intents.forEach((intent, li) => {
       const index = li + 1;
       // 颜色承重闸只对有颜色的关有意义：白靶/无棱镜关跳过（否则必空池）
-      const gate = gateOf(chapter) && intent.prisms > 0;
+      // 混色关不能用 ignoreColor 闸验收（色盲模式下白束直达靶格也算"够得着"，见 docs/03 §10.5）
+      const gate = gateOf(chapter) && intent.prisms > 0 && !intent.mixing;
       // 硬闸关更贵：小池；普通关：按意图独立小池（布局不重复由 used 兜底）
       let picked: Candidate | undefined;
       for (let salt = 0; salt < 3; salt += 1) {
