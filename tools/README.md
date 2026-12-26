@@ -63,7 +63,7 @@ scoreLevel(level!, { blind: false });              // 生成期没开颜色闸�
 
 - 构造：随机游走先造一条合法光路（沿途以 0.55 概率摆转向镜、0.18 棱镜、0.18 狭缝），
   **再 `trace` 一遍无靶布局，把光束终止格当靶位**（跳过 `prism/loop/beam-cap`，见 `targetLoci()`），
-  最后按 `wallDensity` 在光路外撒墙；最多重试 200 次。生成器的 `visited` 与 `trace` 同用 `(格, 方向)` 键防环。
+  最后按 `wallDensity` 在光路外撒墙；最多重试 80 次（`generate.ts` 的 `MAX_ATTEMPTS`）。生成器的 `visited` 与 `trace` 同用 `(格, 方向)` 键防环。
 - 反证 par：构造代价 `knownCost = Σ(1 + rotation)`，在 `solve(level, { maxCost: knownCost })` 内搜索；
   命中结果即真 par 与 `solution: Move[]`（`par > knownCost` 视为矛盾直接丢弃），
   再要求 `par >= 1`、未截断、`scoreLevel().reasons` 为空。
@@ -72,13 +72,16 @@ scoreLevel(level!, { blind: false });              // 生成期没开颜色闸�
   `colorTie = blind.solved && blind.par === par`（同价色盲解 = 装饰关）。
   `colorShortcut = blind 有解 && (strict 无解 || blindPar < par)`；**任一把尺子撞节点上限（`truncated`）即 fail-closed**，
   截断不许当"无解"或"有捷径"。`reasons` 覆盖截断、无解、par=0、颜色捷径、目标未命中 / 颜色不符 / 混色非法、solution 不可重放。
-  批量去重按布局指纹（grid/walls/sources/targets/fixed 含 rotation/passColor/budget），不按 id。
+  批量去重按布局指纹（grid/walls/sources/targets/fixed 含 rotation/passColor/budget），不按 id；
+  生产脚本（`produce.ts`）另外按**解指纹**跨关去重（`JSON.stringify(level.solution)`），
+  否则"装饰墙不同、动作序列逐字节相同"的换皮关会漏过去（5-1 与 5-5 曾经如此）。
   同 par 的第二排序键是**摆件数**（`steps` 恒等于 `par`，不能当键）。
 - 实测（`spec` 如上，Windows / Node 24.22.1）：
   - 20 个种子（1000..1019）成功 **20/20**，共 **45.3 ms**（平均 2.3 ms/关）。
   - `generateBatch(spec, 6)` 耗时 **8.1 ms**，`par / 摆件数` 依次为 `4/2, 4/2, 3/1, 3/1, 1/1, 1/1`（wallDensity=0 时）。
   - 扩展抽样（各 20 种子）：`5×5 wallDensity=0.2` 20/20、`6×6 三镜` 20/20（batch 6 用 186.6 ms）、`7×7 三镜墙 0.1` 20/20。
-  - `npx vitest run` 全量 **89 条 2.58 s**（其中 `tests/generate2.test.ts` 7 条 ~2.3 s，棱镜关的色盲尺子最贵），远低于 25 秒红线。
+  - `npx vitest run` 全量 **120 条 ~13 s**（14 个文件；最贵的是 `tests/levels.test.ts` 的颜色闸 ~9 s，
+    单文件内部用显式 `timeout` 而不是放宽 vitest 默认值）。早期 12 文件 / 89 条 2.58 s 是 v1 的数字，已过期。
   - v2 抽样（`tests/generate2.test.ts`）：白光+棱镜关 12 种子出 ≥4 关、双目标 ≥2 关、`requireColorGate` ≥2 关，全部重放通关。
   - 已知薄弱：狭缝目前很难进最优解（构造器单光路，见 docs/03 §10.3）。
   - 时间闸（2026-12-25 外部复核后加）：`MAX_ATTEMPTS=80`、反证 `maxNodes=40_000`、单关节点预算 `120_000`、

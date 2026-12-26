@@ -132,7 +132,14 @@ export function tap(play: Play, cell: Cell, now: number): Play {
   const piece = findPiece(play.state.pieces, cell);
   if (piece !== null) {
     if (piece.kind === "prism") {
-      return { ...play, lastTap: null, notice: "棱镜不可转（同格再点一下可回收）" };
+      // 棱镜没有可转的东西，所以"点一下"就是回收：不依赖双击窗口，
+      // 否则错过 300ms 或点过别的格子后就再也拿不回来（38 关的棱镜预算只有 1 片）。
+      return {
+        ...play,
+        state: playMove(play.level, play.state, { kind: "remove", cell }),
+        lastTap: null,
+        notice: "已回收棱镜（点空格放回去）",
+      };
     }
     return record(play, cell, now, { kind: "rotate", cell });
   }

@@ -13,7 +13,8 @@
     "gen": "node tools/generate.ts",
     "score": "node tools/score.ts",
     "check:node": "node tools/score.ts --selftest",
-    "produce": "node tools/produce.ts"
+    "produce": "node tools/produce.ts",
+    "verify:par": "tsx tools/verify-par.ts"
   },
   "engines": {
     "node": ">=22.6"

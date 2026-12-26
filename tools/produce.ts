@@ -21,6 +21,12 @@ const POOL_MAX_SEED_TRIES = 240;
 /** 布局指纹：墙/源/靶/预置物；跨关去重 */
 const layoutKey = (level: Level): string =>
   JSON.stringify([level.walls, level.sources, level.targets, level.fixedPieces]);
+/**
+ * 解指纹：布局指纹只看"墙/源/靶"，装饰墙不同的两关可以逐字节共用同一套解法
+ * （5-1 与 5-5 曾经就是：一样的光源、一样的蓝靶、一样的"摆镜+转两下+摆棱镜"）。
+ * 同一套动作序列只允许出场一次，否则 50 关里会出现"换皮关"。
+ */
+const solutionKey = (level: Level): string => JSON.stringify(level.solution);
 
 const clean = (cands: readonly Candidate[]): Candidate[] =>
   cands.filter((c) => c.score.reasons.length === 0 && (c.score.par ?? 0) > 0);
@@ -76,6 +82,7 @@ function main(): void {
   }
   const out: Level[] = [];
   const used = new Set<string>();
+  const usedSolutions = new Set<string>();
   const gaps: string[] = [];
   const started = Date.now();
 
@@ -96,6 +103,7 @@ function main(): void {
         const fresh = cands.filter(
           (c) =>
             !used.has(layoutKey(c.level)) &&
+            !usedSolutions.has(solutionKey(c.level)) &&
             (chapter < 4 || c.level.walls.length > 0) &&
             // 混色关的替身闸：棱镜清零后必须不可解（ignoreColor 闸对复合色靶无效，见 docs/03 §9）
             (!intent.mixing || c.score.prismRequired),
@@ -116,6 +124,7 @@ function main(): void {
         return;
       }
       used.add(layoutKey(picked.level));
+      usedSolutions.add(solutionKey(picked.level));
       const level: Level = {
         ...picked.level,
         id: levelId(chapter, index),

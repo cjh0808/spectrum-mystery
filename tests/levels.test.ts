@@ -74,6 +74,18 @@ describe("50 关产出", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
+  // 布局指纹放过"装饰墙不同、解法逐字节相同"的换皮关（5-1 与 5-5 曾经如此），
+  // 所以另立解指纹：同一套动作序列只许出场一次。
+  it("解不重复：没有任何两关共用同一套解法", () => {
+    const bySolution = new Map<string, string[]>();
+    for (const level of GENERATED_LEVELS) {
+      const key = JSON.stringify(level.solution);
+      bySolution.set(key, [...(bySolution.get(key) ?? []), level.id]);
+    }
+    const dup = [...bySolution.values()].filter((ids) => ids.length > 1);
+    expect(dup.map((ids) => ids.join("="))).toEqual([]);
+  });
+
   it("第 2 章起颜色必须承重（忽略颜色规则不可解），第 4 章起必须有墙", { timeout: 180_000 }, () => {
     const walledInChapter: Record<number, number> = {};
     const BASIC: readonly string[] = ["red", "green", "blue", "white"];

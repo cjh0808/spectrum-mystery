@@ -66,11 +66,26 @@ describe("点已有件 = 转一下", () => {
     expect(play.state.pieces[0]).toMatchObject({ kind: "slit", passColor: "green" });
   });
 
-  it("棱镜不可转：给提示、不加步数", () => {
+  it("棱镜不可转：点一下就是回收（0 步），再摆回去才 +1 步", () => {
     let play = tap(select(start(LEVEL), "prism"), { x: 3, y: 3 }, 0);
-    play = tap(play, { x: 3, y: 3 }, 1000);
     expect(play.state.steps).toBe(1);
-    expect(play.notice).toContain("棱镜不可转");
+    play = tap(play, { x: 3, y: 3 }, 1000); // 单击即回收，不靠双击窗口
+    expect(play.state.pieces).toEqual([]);
+    expect(play.state.steps).toBe(1); // 回收不涨价
+    expect(play.notice).toContain("已回收棱镜");
+    play = tap(play, { x: 3, y: 2 }, 2000);
+    expect(play.state.steps).toBe(2);
+  });
+
+  // 回归：曾经棱镜只有"刚摆上 300ms 内再点"才能回收，点过别的格子后就永久锁死（38 关棱镜预算只有 1 片）
+  it("棱镜摆错、点过别的格子、隔一秒再点，仍然收得回来", () => {
+    let play = tap(select(start(LEVEL), "prism"), { x: 3, y: 3 }, 0);
+    play = tap(play, { x: 5, y: 5 }, 500); // 配额已满 → 只给提示，双击窗口被清
+    expect(play.lastTap).toBeNull();
+    const steps = play.state.steps;
+    play = tap(play, { x: 3, y: 3 }, 1500);
+    expect(play.state.pieces.filter((p) => p.kind === "prism")).toHaveLength(0);
+    expect(play.state.steps).toBe(steps);
   });
 });
 
