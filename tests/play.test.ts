@@ -8,8 +8,9 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { RULESET_VERSION, type Level } from "../src/core/index.ts";
-import { KIND_NAME, select, start, tap, view, type Play } from "../src/game/play.ts";
+import { KIND_NAME, PLAY_KINDS, select, start, tap, view, type Play } from "../src/game/play.ts";
 import { CHAPTERS } from "../src/levels/manifest.ts";
 
 const LEVEL: Level = {
@@ -66,15 +67,15 @@ describe("点已有件 = 转一下", () => {
     expect(play.state.pieces[0]).toMatchObject({ kind: "slit", passColor: "green" });
   });
 
-  it("棱镜不可转：点一下就是回收（0 步），再摆回去才 +1 步", () => {
+  it("棱镜不可转：点一下就是回收；收掉刚摆的那片，连那 1 步一起退", () => {
     let play = tap(select(start(LEVEL), "prism"), { x: 3, y: 3 }, 0);
     expect(play.state.steps).toBe(1);
     play = tap(play, { x: 3, y: 3 }, 1000); // 单击即回收，不靠双击窗口
     expect(play.state.pieces).toEqual([]);
-    expect(play.state.steps).toBe(1); // 回收不涨价
+    expect(play.state.steps).toBe(0); // 撤销最近一击：净步 0（与镜面双击回收同口径）
     expect(play.notice).toContain("已回收棱镜");
     play = tap(play, { x: 3, y: 2 }, 2000);
-    expect(play.state.steps).toBe(2);
+    expect(play.state.steps).toBe(1);
   });
 
   // 回归：曾经棱镜只有"刚摆上 300ms 内再点"才能回收，点过别的格子后就永久锁死（38 关棱镜预算只有 1 片）
@@ -180,5 +181,17 @@ describe("用点击重放求解器的解：50 关全部可通关且步数 = par"
       .filter((level) => level.solution.some((move) => move.kind === "remove"))
       .map((level) => level.id);
     expect(withRemove).toEqual([]);
+  });
+});
+
+// 工具条是玩家看得见的"可摆件名单"，PLAY_KINDS 是玩法层认的同一份名单。
+// 两边任何一侧加/减一件都要同步，否则玩家会看到一个点不出来的按钮（狭缝下线时踩过）。
+describe("工具条与 PLAY_KINDS 同步", () => {
+  it("index.html 的 data-kind 按钮与 PLAY_KINDS 一一对应", () => {
+    const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+    const inHtml = [...html.matchAll(/data-kind="([^"]+)"/g)].map((m) => m[1]);
+    expect(inHtml).toEqual([...PLAY_KINDS]);
+    // 名单里的每一件都得有名字，否则提示文案会变成 undefined
+    for (const kind of PLAY_KINDS) expect(KIND_NAME[kind]).toBeTruthy();
   });
 });

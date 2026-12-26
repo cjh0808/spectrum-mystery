@@ -61,7 +61,10 @@ function render(): void {
     noticeLabel.textContent = play.notice;
   } else {
     noticeLabel.className = "";
-    noticeLabel.textContent = `${KIND_NAME[play.kind]}：点空格摆一件，点已有件转一下，同格连点两下回收`;
+    noticeLabel.textContent =
+      play.kind === "prism"
+        ? "棱镜：点空格摆一件（不可转），点已摆的棱镜收回"
+        : `${KIND_NAME[play.kind]}：点空格摆一件，点已有件转一下，同格连点两下回收`;
   }
 }
 

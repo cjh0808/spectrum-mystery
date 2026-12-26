@@ -74,12 +74,26 @@ describe("50 关产出", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  // 2026-12-26 决定：狭缝从工具条下线（机制被镜面严格支配，见 docs/04 §6）。
+  // 2026-12-26 决定：狭缝从工具条下线（成本与镜面打平、50 关实测没上场，见 docs/04 §6）。
   // 玩法入口关掉了，关卡里就不该再出现狭缝预算——否则玩家看到配额却无处可摆。
   it("本版不开放狭缝：50 关的 slits 预算必须全为 0，预置物里也不许藏狭缝", () => {
     for (const level of GENERATED_LEVELS) {
       expect(level.budget.slits, level.id).toBe(0);
       expect(level.fixedPieces.some((p) => p.kind === "slit"), level.id).toBe(false);
+    }
+  });
+
+  // 预置装置是"关卡给的"，玩家既不能摆也不能收：第 1 章玩家棱镜预算必须为 0，
+  // 而 1-9/1-10 的分叉必须由关卡自带的那片棱镜负责（solution 里因此不会有 remove）。
+  it("预置棱镜：只有 1-9/1-10 带，且第 1 章玩家棱镜预算全为 0", () => {
+    const premade = GENERATED_LEVELS.filter((l) => l.fixedPieces.some((p) => p.kind === "prism"));
+    expect(premade.map((l) => l.id)).toEqual(["1-9", "1-10"]);
+    for (const level of premade) {
+      expect(level.budget.prisms, level.id).toBe(0);
+      expect(level.solution.some((m) => m.kind === "remove"), level.id).toBe(false);
+    }
+    for (const level of GENERATED_LEVELS.filter((l) => l.chapter === 1)) {
+      expect(level.budget.prisms, level.id).toBe(0);
     }
   });
 

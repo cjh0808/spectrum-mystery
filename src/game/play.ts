@@ -6,8 +6,11 @@
  * 本文件是纯函数：不碰 DOM、不读时钟（now 由调用方传入），测试可以直接驱动。
  *
  * 交互口径（2026-12-26 用户拍板）：
- *   底部工具条选件 → 点空格 = 摆当前件；点已有件 = 转（镜面 45°、狭缝换色、棱镜不动）
- *   → 同格 300ms 内再点一下 = 回收，并把这"两下"的步价一起退回（回收 0 步的本意：纠错不涨价）
+ *   底部工具条选件 → 点空格 = 摆当前件；点已有件 = 转（镜面 45°）
+ *   → 镜面同格 300ms 内再点一下 = 回收；棱镜没有可转的东西，点一下就是回收
+ *   → 收掉"你自己刚摆的那一件"时连那 1 步一起退（净步 0）；收掉更早摆的件不额外计步，
+ *     但当初摆它的 1 步不退（回收 0 步 = 回收这个动作本身不要钱，不是把旧账抹掉）
+ *   狭缝在判定层存活、在工具条下线（docs/04 §6），所以这里只有镜面/棱镜进 PLAY_KINDS。
  */
 
 import {
@@ -39,8 +42,8 @@ export const KIND_NAME: Readonly<Record<PieceKind, string>> = {
 
 /**
  * 工具条上能选的件。狭缝判定层留着（`core` 有实现有测试），但**不进工具条**：
- * 镜面 1 步就能把错色束转向打墙吃掉，狭缝最便宜 3 步（摆 1 + 转 2），
- * 在任何最优解里都被镜面严格支配，"必须摆狭缝"的关造不出来（docs/04 §6）。
+ * 它和镜面成本打平（狭缝挡非放行色 1 步、换色再 1 步；镜面摆下来默认 "/"，摆成 "\" 再 1 步），
+ * 而现有 50 关的 `budget.slits` 全为 0——留着就是个永远 ×0 的死按钮（docs/04 §6）。
  */
 export const PLAY_KINDS: readonly PieceKind[] = ["mirror", "prism"];
 
@@ -141,9 +144,14 @@ export function tap(play: Play, cell: Cell, now: number): Play {
     if (piece.kind === "prism") {
       // 棱镜没有可转的东西，所以"点一下"就是回收：不依赖双击窗口，
       // 否则错过 300ms 或点过别的格子后就再也拿不回来（38 关的棱镜预算只有 1 片）。
+      // 如果这片棱镜就是上一击摆的，连那 1 步一起退回（与镜面双击回收同一口径）。
+      const state =
+        last !== null && sameCell(last.cell, cell)
+          ? evaluate(play.level, last.before)
+          : playMove(play.level, play.state, { kind: "remove", cell });
       return {
         ...play,
-        state: playMove(play.level, play.state, { kind: "remove", cell }),
+        state,
         lastTap: null,
         notice: "已回收棱镜（点空格放回去）",
       };
