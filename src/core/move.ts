@@ -30,7 +30,8 @@ export function totalCost(moves: readonly Move[]): number {
   return moves.reduce((sum, move) => sum + stepCost(move), 0);
 }
 
-function budgetKey(kind: PieceKind): keyof Budget {
+/** 三类件 → 配额字段名（摆放闸门与游戏层读剩余配额共用一张表） */
+export function budgetKey(kind: PieceKind): keyof Budget {
   return kind === "mirror" ? "mirrors" : kind === "prism" ? "prisms" : "slits";
 }
 
@@ -63,8 +64,8 @@ export function blockedCells(level: Level): readonly Cell[] {
   ];
 }
 
-/** 新摆放物件的默认形态：镜面 "/"、棱镜、狭缝红光 */
-function defaultPiece(kind: PieceKind, cell: Cell): PlacedPiece {
+/** 新摆放物件的默认形态：镜面 "/"、棱镜、狭缝红光（游戏层"点空格摆一件"也走这里） */
+export function defaultPiece(kind: PieceKind, cell: Cell): PlacedPiece {
   switch (kind) {
     case "mirror":
       return { kind: "mirror", cell, rotation: 0 };
