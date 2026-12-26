@@ -395,17 +395,16 @@ function tryMixing(
     { dir: ((inDir + 3) % 4) as Dir, color: "green" },
     { dir: ((inDir + 1) % 4) as Dir, color: "blue" },
   ];
-  // 想造的颜色优先（黄 = 红+绿，洋红 = 红+蓝，青 = 绿+蓝 不在此法内）
+  // 只收请求的颜色（黄 = 红+绿，洋红 = 红+蓝；青 = 绿+蓝 不在此法内）。
+  // 静默换色绝不允许：请求了黄就不许交洋红，造不出就 return null 让生产脚本换种子/报缺口。
   const wanted = spec.mixingColors ?? [];
-  sideOptions.sort((a, b) => {
-    const ca = mixColors(["red", a.color]);
-    const cb = mixColors(["red", b.color]);
-    const wa = ca !== null && wanted.includes(ca) ? 0 : 1;
-    const wb = cb !== null && wanted.includes(cb) ? 0 : 1;
-    return wa - wb;
+  const okSides = sideOptions.filter((s) => {
+    const c = mixColors(["red", s.color]);
+    return c !== null && (wanted.length === 0 || wanted.includes(c));
   });
+  if (okSides.length === 0) return null;
 
-  for (const side of sideOptions) {
+  for (const side of okSides) {
     for (let j = redLine.length - 1; j >= 1; j -= 1) {
       const goal = redLine[j]!;
       if (pieces.has(cellKey(goal))) continue;
@@ -417,6 +416,7 @@ function tryMixing(
       const merged = [...walk.pieces, ...route.pieces];
       const color = mixColors(["red", side.color]);
       if (color === null) return null;
+      if (wanted.length > 0 && !wanted.includes(color)) return null;
       const level = {
         ...emptyDraft(spec),
         walls: [],

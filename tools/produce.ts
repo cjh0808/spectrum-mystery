@@ -94,7 +94,11 @@ function main(): void {
         const cands = pool(def, chapter, index, intent, gate, gate ? 14 : POOL_PER_LEVEL * 4, salt);
         // 第 4 章起墙是承重机制：没有墙的候选不收（2/3 章的墙只是装饰，允许缺）
         const fresh = cands.filter(
-          (c) => !used.has(layoutKey(c.level)) && (chapter < 4 || c.level.walls.length > 0),
+          (c) =>
+            !used.has(layoutKey(c.level)) &&
+            (chapter < 4 || c.level.walls.length > 0) &&
+            // 混色关的替身闸：棱镜清零后必须不可解（ignoreColor 闸对复合色靶无效，见 docs/03 §9）
+            (!intent.mixing || c.score.prismRequired),
         );
         const next = bestOf(fresh, intent);
         if (next === undefined) continue;

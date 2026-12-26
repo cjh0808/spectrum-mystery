@@ -36,6 +36,8 @@ export interface LevelScore {
   readonly colorRequired: boolean;
   /** 同价色盲解存在（blind.par === par）：颜色没起作用的另一种凑法，属于"装饰关" */
   readonly colorTie: boolean;
+  /** 混色关的替身闸：棱镜预算归零后不可解（色盲闸对复合色靶无效，见 docs/03 §9） */
+  readonly prismRequired: boolean;
   readonly pieces: number;
   /** solution 的总步价（摆 1 + 每次转 1），同 par 时用于难度排序 */
   readonly steps: number;
@@ -97,6 +99,17 @@ export function scoreLevel(
 
   const replay = replaySolution(level);
   const replayTrace = replay.valid ? safeTrace(level, replay.pieces) : null;
+  // 混色关专用：把棱镜预算清零再解一次，证"没有棱镜就通不了"（ignoreColor 闸对复合色靶无效）
+  const prismRequired =
+    strict.solved && strict.par !== null && level.budget.prisms > 0
+      ? (() => {
+          const noPrism: Level = { ...level, budget: { ...level.budget, prisms: 0 } };
+          const r = solve(noPrism, { maxCost: strict.par ?? maxCost, maxNodes: 20_000 });
+          // 只关心"≤par 内有没有解"：hitCostLimit 表示有更贵的路被挡在门外，不削弱有界证明；
+          // 真正的不确定性只有 hitNodeLimit（状态没展开完）
+          return !r.hitNodeLimit && !r.solved;
+        })()
+      : false;
   const reasons: string[] = [];
 
   if (truncated) {
@@ -125,6 +138,7 @@ export function scoreLevel(
     colorShortcut,
     colorRequired,
     colorTie,
+    prismRequired,
     blindSolved: blind.solved,
     pieces: level.solution.filter((m) => m.kind === "place").length,
     steps: totalCost(level.solution),

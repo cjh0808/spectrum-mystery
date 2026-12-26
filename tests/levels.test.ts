@@ -86,6 +86,16 @@ describe("50 关产出", () => {
         expect(score.colorRequired, level.id).toBe(true);
         expect(score.blindSolved, level.id).toBe(false);
       }
+      // 复合色靶关：靶色必须服从设计意图（不许生成器静默换色），且没棱镜不可解
+      if (composite) {
+        const wanted = intentOf(level).mixing ?? [];
+        for (const t of level.targets) {
+          if (!BASIC.includes(t.color)) {
+            expect(wanted, `${level.id} 靶色 ${t.color} 不在意图 ${wanted.join(",")} 里`).toContain(t.color);
+          }
+        }
+        expect(scoreLevel(level, { maxCost: level.par }).prismRequired, `${level.id} 没棱镜也能通`).toBe(true);
+      }
       if (level.chapter >= 4) {
         expect(level.walls.length, `${level.id} 墙数`).toBeGreaterThan(0);
       }
