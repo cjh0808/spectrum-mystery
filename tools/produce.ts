@@ -12,7 +12,7 @@
  */
 
 import { writeFileSync } from "node:fs";
-import { generateBatch, type Candidate } from "./lib/generate.ts";
+import { generateBatch, generateCorridor, type Candidate } from "./lib/generate.ts";
 import { RULESET_VERSION, type Level } from "../src/core/index.ts";
 import { CHAPTER_DEFS, gateOf, levelId, type Intent } from "./lib/intents.ts";
 
@@ -63,9 +63,11 @@ function pool(
         ...(intent.mixing ? { mixingColors: intent.mixing } : {}),
         requireColorGate: gate,
         wallDensity: intent.wallDensity,
+        // 6 步以上按长链模式造：不许提前收手，摆镜概率拉高（见 generate.ts）
+        ...(intent.par >= 6 ? { longPath: true } : {}),
       },
       count,
-      { maxSeedTries: POOL_MAX_SEED_TRIES },
+      { maxSeedTries: intent.par >= 6 ? Math.ceil(POOL_MAX_SEED_TRIES / 2) : POOL_MAX_SEED_TRIES },
     ),
   );
 }
@@ -100,26 +102,58 @@ function main(): void {
       const gate = gateOf(chapter) && intent.prisms > 0 && !intent.mixing;
       // 硬闸关更贵：小池；普通关：按意图独立小池（布局不重复由 used 兜底）
       let picked: Candidate | undefined;
-      for (let salt = 0; salt < 3; salt += 1) {
-        const cands = pool(def, chapter, index, intent, gate, gate ? 14 : POOL_PER_LEVEL * 4, salt);
-        // 第 4 章起墙是承重机制：没有墙的候选不收（2/3 章的墙只是装饰，允许缺）
-        const fresh = cands.filter(
-          (c) =>
-            !used.has(layoutKey(c.level)) &&
-            !usedSolutions.has(solutionKey(c.level)) &&
-            (chapter < 4 || c.level.walls.length > 0) &&
-            // 混色关的替身闸：棱镜清零后必须不可解（ignoreColor 闸对复合色靶无效，见 docs/03 §9）
-            (!intent.mixing || c.score.prismRequired),
-        );
-        const next = bestOf(fresh, intent);
-        if (next === undefined) continue;
-        if (picked === undefined) picked = next;
-        else {
-          const gapNow = Math.abs((next.score.par ?? 0) - intent.par);
-          const gapPrev = Math.abs((picked.score.par ?? 0) - intent.par);
-          if (gapNow < gapPrev || (gapNow === gapPrev && next.score.pieces > picked.score.pieces)) picked = next;
+      if (intent.corridor === true) {
+        // 走廊关由墙决定布局，一个种子一趟；budget 用求解器实际用掉的片数
+        const built =
+          generateCorridor(
+            {
+              chapter,
+              grid: def.grid,
+              seed: (chapter * 10007 + index * 7919) >>> 0,
+              sourceColors: [intent.source ?? def.source],
+              budget: { mirrors: intent.par, prisms: 0, slits: 0 },
+              maxPieces: intent.par,
+              parTarget: intent.par,
+              parRange: [intent.par, intent.par],
+              wallDensity: 0,
+              ...(intent.fixedPrism === true ? { fixedPrism: true } : {}),
+            },
+            (chapter * 10007 + index * 7919) >>> 0,
+          ) ?? undefined;
+        if (built !== undefined && !used.has(layoutKey(built.level)) && !usedSolutions.has(solutionKey(built.level))) {
+          picked = built;
         }
-        if (Math.abs((picked.score.par ?? 0) - intent.par) <= 1) break;
+      } else {
+        for (let salt = 0; salt < 3; salt += 1) {
+          const cands = pool(
+            def,
+            chapter,
+            index,
+            intent,
+            gate,
+            gate ? 10 : intent.par >= 6 ? POOL_PER_LEVEL : POOL_PER_LEVEL * 4,
+            salt,
+          );
+          // 第 4 章起墙是承重机制：没有墙的候选不收（2/3 章的墙只是装饰，允许缺）
+          const fresh = cands.filter(
+            (c) =>
+              !used.has(layoutKey(c.level)) &&
+              !usedSolutions.has(solutionKey(c.level)) &&
+              (chapter < 4 || c.level.walls.length > 0) &&
+              // 混色关的替身闸：棱镜清零后必须不可解（ignoreColor 闸对复合色靶无效，见 docs/03 §9）
+              (!intent.mixing || c.score.prismRequired),
+          );
+          const next = bestOf(fresh, intent);
+          if (next === undefined) continue;
+          if (picked === undefined) {
+            picked = next;
+          } else {
+            const gapNow = Math.abs((next.score.par ?? 0) - intent.par);
+            const gapPrev = Math.abs((picked.score.par ?? 0) - intent.par);
+            if (gapNow < gapPrev || (gapNow === gapPrev && next.score.pieces > picked.score.pieces)) picked = next;
+          }
+          if (Math.abs((picked.score.par ?? 0) - intent.par) <= 1) break;
+        }
       }
       if (picked === undefined) {
         gaps.push(`${levelId(chapter, index)}（没产出）`);
@@ -134,11 +168,14 @@ function main(): void {
         title: `【${def.name}】${levelId(chapter, index)}`,
         chapter,
         par: picked.score.par ?? picked.level.par,
-        budget: {
-          mirrors: intent.mirrors + intent.slack,
-          prisms: intent.prisms,
-          slits: 0,
-        },
+        budget:
+          intent.corridor === true
+            ? picked.level.budget
+            : {
+                mirrors: intent.mirrors + intent.slack,
+                prisms: intent.prisms,
+                slits: 0,
+              },
       };
       const gap = Math.abs((level.par ?? 0) - intent.par);
       if (gap > 1) gaps.push(`${level.id}（意图 ${intent.par} 实得 ${level.par}）`);

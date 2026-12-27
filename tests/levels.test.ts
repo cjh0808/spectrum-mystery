@@ -83,11 +83,12 @@ describe("50 关产出", () => {
     }
   });
 
-  // 预置装置是"关卡给的"，玩家既不能摆也不能收：第 1 章玩家棱镜预算必须为 0，
-  // 而 1-9/1-10 的分叉必须由关卡自带的那片棱镜负责（solution 里因此不会有 remove）。
-  it("预置棱镜：只有 1-9/1-10 带，且第 1 章玩家棱镜预算全为 0", () => {
+  // 预置装置是"关卡给的"，玩家既不能摆也不能收：这些关的玩家棱镜预算必须为 0，
+  // 分叉/换色全靠关卡自带的那片棱镜（solution 里因此不会有 remove）。
+  // 1-9/1-10 是"白→黄/洋红"的教学演示；5-10 是收官关的"白→红"走廊嵌镜。
+  it("预置棱镜：只有 1-9/1-10/5-10 带，且这些关的玩家棱镜预算为 0", () => {
     const premade = GENERATED_LEVELS.filter((l) => l.fixedPieces.some((p) => p.kind === "prism"));
-    expect(premade.map((l) => l.id)).toEqual(["1-9", "1-10"]);
+    expect(premade.map((l) => l.id)).toEqual(["1-9", "1-10", "5-10"]);
     for (const level of premade) {
       expect(level.budget.prisms, level.id).toBe(0);
       expect(level.solution.some((m) => m.kind === "remove"), level.id).toBe(false);

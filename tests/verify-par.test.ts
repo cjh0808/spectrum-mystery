@@ -24,8 +24,8 @@ describe("par 独立复核器", () => {
     expect(v.cheaper).toBe(false);
   });
 
-  it("2-2（par 2）找不到更便宜的解", () => {
-    const v = verifyPar(byId("2-2"));
+  it("2-3（par 3）找不到更便宜的解", { timeout: 60_000 }, () => {
+    const v = verifyPar(byId("2-3"));
     expect(v.cheaper).toBe(false);
   });
 

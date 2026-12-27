@@ -67,6 +67,11 @@ export interface GenSpec {
    * 玩家只负责用镜面把分出来的侧束并回靶上。用于"第 1 章末演示分色"（docs/04）。
    */
   readonly fixedFirstPrism?: boolean;
+  /**
+   * 长链模式：不许提前收手、把摆镜概率拉高，逼游走走出 6 步以上的绕路。
+   * 用于第 4/5 章的收官关（同预算下加长光路，而不是单纯加件数）。
+   */
+  readonly longPath?: boolean;
 }
 
 export interface Candidate {
@@ -75,7 +80,11 @@ export interface Candidate {
 }
 
 const MAX_ATTEMPTS = 80;
+/** 长链模式的尝试次数：每次游走更长、反证更贵，次数要收（否则单关几分钟） */
+const LONG_MAX_ATTEMPTS = 40;
 const MIRROR_PROB = 0.55;
+/** 长链模式下的摆镜概率：几乎遇到的岔格都摆，逼出多段绕行 */
+const LONG_MIRROR_PROB = 0.85;
 const PRISM_PROB = 0.18;
 const SLIT_PROB = 0.18;
 const EARLY_STOP_PROB = 0.08;
@@ -202,7 +211,7 @@ function randomWalk(rng: () => number, spec: GenSpec, maxPieces: number): Walk |
       continue;
     }
 
-    if (roll < MIRROR_PROB && pieces.length < maxPieces) {
+    if (roll < (spec.longPath === true ? LONG_MIRROR_PROB : MIRROR_PROB) && pieces.length < maxPieces) {
       const rotation = pickTurningRotation(rng, dir);
       const newDir = reflect(dir, orientOf(rotation));
       if (newDir === null || newDir === dir) break;
@@ -213,7 +222,7 @@ function randomWalk(rng: () => number, spec: GenSpec, maxPieces: number): Walk |
       dir = newDir;
     }
 
-    if (path.length >= 3 && rng() < EARLY_STOP_PROB) break;
+    if (spec.longPath !== true && path.length >= 3 && rng() < EARLY_STOP_PROB) break;
   }
 
   return path.length >= 3 && pieces.length > 0 ? { source, path, pieces } : null;
@@ -489,8 +498,10 @@ function buildCandidate(spec: GenSpec): Candidate | null {
   const rng = mulberry32(spec.seed);
   // 单关总节点预算：个别种子会让"反证 par"的搜索炸到十几秒，宁可放弃这个种子换下一个
   let spentNodes = 0;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    if (spentNodes > 120_000) return null;
+  const attempts = spec.longPath === true ? LONG_MAX_ATTEMPTS : MAX_ATTEMPTS;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    // 长链关的节点预算按"够证一次 6~8 步解"给，超了就换种子
+    if (spentNodes > (spec.longPath === true ? 60_000 : 120_000)) return null;
     const walk = randomWalk(rng, spec, maxPieces);
     if (walk === null) continue;
 
@@ -538,7 +549,7 @@ function buildCandidate(spec: GenSpec): Candidate | null {
       playerPieces = pieces.filter((_, i) => i !== prismIdx);
     }
 
-    const walls = randomWalls(rng, spec, reserved, walk.source, targets, playerPieces);
+    let walls = randomWalls(rng, spec, reserved, walk.source, targets, playerPieces);
     const withTargets: Level = { ...draft, walls, targets, fixedPieces };
 
     const knownCost = playerPieces.reduce((sum, p) => sum + pieceCost(p), 0);
@@ -552,13 +563,16 @@ function buildCandidate(spec: GenSpec): Candidate | null {
     const constructed = trace(withTargets, playerPieces);
     if (!constructed.solved) continue;
 
+    const level0: Level = { ...withTargets, walls };
+    if (!trace(level0, playerPieces).solved) continue;
+
     // 反证 par：在 knownCost 上界内搜索，命中即真 par，且已知存在 ≤ knownCost 的解
-    const r = solve(withTargets, { maxCost: knownCost, maxNodes: 40_000 });
+    const r = solve(level0, { maxCost: knownCost, maxNodes: spec.longPath === true ? 45_000 : 40_000 });
     spentNodes += r.nodes;
     if (!r.solved || r.hitNodeLimit || r.par === null || r.moves === null) continue;
     if (r.par === 0 || r.par > knownCost) continue;
 
-    const level: Level = { ...withTargets, par: r.par, solution: r.moves };
+    const level: Level = { ...level0, par: r.par, solution: r.moves };
     // 便宜闸先过：摆件区间不符的候选不必再跑两把尺子
     const pieceCount = level.solution.filter((m) => m.kind === "place").length;
     const [pieceMin, pieceMax] = spec.pieceRange ?? [1, spec.maxPieces];
@@ -579,6 +593,178 @@ function buildCandidate(spec: GenSpec): Candidate | null {
 
 export function generateLevel(spec: GenSpec): Level | null {
   return buildCandidate(spec)?.level ?? null;
+}
+
+/**
+ * 走廊关（长链专用生成器）：用墙把棋盘挖成一条**一格雷廊**，光源从走廊头进来，
+ * 靶放在走廊尾，每个拐角都必须由玩家摆一片镜面转向——于是 par 就等于"拐角数 + 转向代价"。
+ *
+ * 为什么不用随机游走 + 反证：8×8/9×9 的开阔棋盘上"一两个镜子绕过去"的截径太多，
+ * 生成期反证要几万节点还经常证不完；而一格雷廊把可达集合压到走廊格上，
+ * 求解器既好证、玩家也看得懂（墙不是装饰，是承重结构）。
+ */
+export function generateCorridor(
+  spec: GenSpec & { readonly parTarget: number; readonly fixedPrism?: boolean },
+  seed: number,
+): Candidate | null {
+  const par = spec.parTarget;
+  // 拐角数 b 与转向代价 rotSum 一起决定 par = b + rotSum。先定 b，再找 rotSum = par - b 的走廊。
+  for (let bends = 2; bends <= par - 1; bends++) {
+    const rotBudget = par - bends;
+    // 镜面转 45°：左转与右转的朝向代价分别是 0 与 2，所以只有偶数 rotBudget 能凑出来，dfs 自己会拒
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const built = tryCorridor(spec, seed + attempt * 7919 + bends * 104_729, bends, rotBudget);
+      if (built !== null) return built;
+    }
+  }
+  return null;
+}
+
+function tryCorridor(
+  spec: GenSpec & { readonly parTarget: number; readonly fixedPrism?: boolean },
+  seed: number,
+  bends: number,
+  rotBudget: number,
+): Candidate | null {
+  const rng = mulberry32(seed);
+  const { w, h } = spec.grid;
+  const par = spec.parTarget;
+  const start = randomSource(rng, spec.grid, spec.sourceColors?.[0] ?? "red");
+  const visited = new Set<string>([cellKey(start.cell)]);
+  const path: Cell[] = [start.cell];
+  const pieces: PlacedPiece[] = [];
+
+  const touching = (c: Cell, prev: Cell): boolean => {
+    for (const d of [0, 1, 2, 3] as const) {
+      const [dx, dy] = DIR_VECTOR[d];
+      const n = { x: c.x + dx, y: c.y + dy };
+      if (n.x === prev.x && n.y === prev.y) continue;
+      if (visited.has(cellKey(n))) return true;
+    }
+    return false;
+  };
+
+  /**
+   * `cell` 是光束当前所在的格，`dir` 是它进来的方向。
+   * 转向时镜面就摆在**当前格**（光束正是在这里拐弯），下一格沿新方向走一格。
+   */
+  const step = (cell: Cell, nx: number, ny: number): Cell | null => {
+    const n = { x: cell.x + nx, y: cell.y + ny };
+    if (n.x < 0 || n.y < 0 || n.x >= w || n.y >= h) return null;
+    if (visited.has(cellKey(n)) || touching(n, cell)) return null;
+    return n;
+  };
+
+  const dfs = (cell: Cell, dir: Dir, usedBends: number, rotSum: number, straight: number): boolean => {
+    if (path.length > w * h) return false;
+    // 拐角造够、且最后一段至少走过一格（靶落在走廊尾），朝向代价交给外层核账：
+    // par = 拐角数 + 各拐角镜面朝向代价，对不上就换 seed，不在搜索里死磕精确和。
+    if (usedBends === bends && straight >= 1) {
+      return rotSum + usedBends === par;
+    }
+    if (usedBends > bends || rotSum > rotBudget) return false;
+
+    const options: { dir: Dir; cell: Cell; rotation: Rotation | null }[] = [];
+    const [dx, dy] = DIR_VECTOR[dir];
+    const straightCell = step(cell, dx, dy);
+    if (straightCell !== null) options.push({ dir, cell: straightCell, rotation: null });
+    // 转向只在"刚直行过至少一格"后才允许：否则会贴出一串相邻的 90° 扭结，看着不像走廊
+    if (usedBends < bends && straight >= 1) {
+      for (const turn of [-1, 1] as const) {
+        const nd = ((dir + turn + 4) % 4) as Dir;
+        const rot = rotationFor(dir, nd);
+        if (rot === null) continue;
+        const [ax, ay] = DIR_VECTOR[nd];
+        const turned = step(cell, ax, ay);
+        if (turned === null) continue;
+        options.push({ dir: nd, cell: turned, rotation: rot });
+      }
+    }
+    // 打乱选项顺序：同一 seed 出同一关，但不同 seed 能长出不同走廊
+    options.sort(() => rng() - 0.5);
+
+    for (const opt of options) {
+      const k = cellKey(opt.cell);
+      visited.add(k);
+      path.push(opt.cell);
+      if (opt.rotation === null) {
+        if (dfs(opt.cell, opt.dir, usedBends, rotSum, straight + 1)) return true;
+      } else {
+        // 镜面在拐弯的当前格，不在新格
+        pieces.push({ kind: "mirror", cell, rotation: opt.rotation });
+        if (dfs(opt.cell, opt.dir, usedBends + 1, rotSum + opt.rotation, 0)) return true;
+        pieces.pop();
+      }
+      path.pop();
+      visited.delete(k);
+    }
+    return false;
+  };
+
+  if (!dfs(start.cell, start.dir, 0, 0, 0)) {
+    return null;
+  }
+
+  const target: Target = { cell: path[path.length - 1]!, color: start.color };
+  const occupied = new Set<string>([...path.map(cellKey), cellKey(start.cell)]);
+  const walls: Cell[] = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!occupied.has(cellKey({ x, y }))) walls.push({ x, y });
+    }
+  }
+
+  let level: Level = {
+    id: `corridor-${String(seed)}`,
+    chapter: spec.chapter,
+    title: "corridor",
+    rulesetVersion: RULESET_VERSION,
+    grid: spec.grid,
+    walls,
+    sources: [start],
+    targets: [target],
+    fixedPieces: [],
+    budget: { mirrors: pieces.length, prisms: 0, slits: 0 },
+    par: 0,
+    solution: [],
+  };
+  if (!trace(level, pieces).solved) {
+    return null;
+  }
+
+  // 预置棱镜（第 5 章收官关的机制展示）：在走廊的某段直行上嵌一片棱镜，
+  // 白束进去变红、靶也改成红，玩家摆的镜面一片不少 ⇒ par 不变。
+  if (spec.fixedPrism === true) {
+    const mirrorCells = new Set(pieces.map((p) => cellKey(p.cell)));
+    const straightCells: Cell[] = [];
+    for (let i = 1; i < path.length - 1; i++) {
+      const a = path[i - 1]!;
+      const b = path[i]!;
+      const c = path[i + 1]!;
+      const collinear = (a.x === b.x && b.x === c.x) || (a.y === b.y && b.y === c.y);
+      if (!collinear || mirrorCells.has(cellKey(b))) continue;
+      straightCells.push(b);
+    }
+    if (straightCells.length === 0) return null;
+    const prismCell = straightCells[Math.floor(straightCells.length / 2)]!;
+    const withPrism: Level = {
+      ...level,
+      fixedPieces: [{ kind: "prism", cell: prismCell }],
+      targets: [{ cell: level.targets[0]!.cell, color: "red" }],
+    };
+    if (!trace(withPrism, pieces).solved) return null;
+    level = withPrism;
+  }
+
+  const solved = solve(level, { maxCost: par, maxNodes: 200_000 });
+  if (!solved.solved || solved.par !== par || solved.moves === null) {
+    return null;
+  }
+  const scored = scoreLevel({ ...level, par, solution: solved.moves }, { maxCost: par, strict: solved });
+  if (scored.reasons.length > 0) {
+    return null;
+  }
+  return { level: { ...level, par, solution: solved.moves }, score: scored };
 }
 
 /**
