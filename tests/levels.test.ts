@@ -41,11 +41,19 @@ describe("50 关产出", () => {
   });
 
   // 这两项要连跑 50 关的最优性反证 / 色盲求解，默认 5s 超时在负载下会崩（实测 5.1s+），显式放宽
-  it("par 是求解器验证过的最优值：par-1 步不可解", { timeout: 120_000 }, () => {
+  //
+  // 反证口径（2026-12-27 修 fail-open）：光看 `solved !== true` 不够——撞 maxNodes 提前收手时
+  // solved 也是 false，等于"没证完"被当成"已证"。所以连 hitNodeLimit 一起断言：
+  // 截断 = 红灯，逼未来的人提高预算或改算法，而不是让绿灯替未证状态背书。
+  it("par 是求解器验证过的最优值：par-1 步不可解（截断即失败）", { timeout: 120_000 }, () => {
     for (const level of GENERATED_LEVELS) {
       if (level.par <= 1) continue;
       const cheaper = solve(level, { maxCost: level.par - 1, maxNodes: 200_000 });
       expect(cheaper.solved, `${level.id} 应在 ${level.par - 1} 步内无解`).not.toBe(true);
+      expect(
+        cheaper.hitNodeLimit,
+        `${level.id} 的反证撞了节点上限 —— 绿灯不等于已证`,
+      ).toBe(false);
     }
   });
 

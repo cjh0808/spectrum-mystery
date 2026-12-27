@@ -225,6 +225,27 @@ describe("爆炸护栏", () => {
     expect(r.solved).toBe(false);
   });
 
+  it("maxBounces 是硬上限：第 N+1 次反射不执行，以 budget 收束", () => {
+    const L = level({
+      grid: { w: 5, h: 5 },
+      sources: [src(0, 2, 0)], // 向东
+      targets: [tgt(4, 4, "red")],
+      fixedPieces: [
+        mirror(2, 2, 0), // "/"：东 → 北
+        mirror(2, 0, 2), // "\"：北 → 西（第二次反射）
+      ],
+    });
+    const one = trace(L, [], { maxBounces: 1 });
+    // 第 2 次反射不执行：光束停在第二面镜上，以 budget 收束（撞上限那一段路仍会画出来）
+    expect(one.beams[0]!.endReason, "上限 1 时第二面镜只截断不反射").toBe("budget");
+    expect(one.beams[0]!.segments.length, "撞上限的那段路也要画").toBe(2);
+    expect(one.solved).toBe(false);
+
+    const two = trace(L, [], { maxBounces: 2 });
+    expect(two.beams[0]!.endReason, "上限 2 时第二次反射要真的执行").not.toBe("budget");
+    expect(two.beams[0]!.segments.length, "上限 2 时反射后继续走").toBeGreaterThanOrEqual(3);
+  });
+
   it("棱镜瀑布不会超过 MAX_BEAMS", () => {
     const L = level({
       sources: [src(0, 2, 0, "white")],

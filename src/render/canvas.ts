@@ -7,9 +7,11 @@
  */
 
 import {
+  DIR_VECTOR,
   MAX_GRID,
   orientOf,
   type Beam,
+  type BeamEndReason,
   type Cell,
   type Color,
   type Level,
@@ -34,6 +36,14 @@ const BEAM_PLACEHOLDER = "rgba(232,237,247,0.55)";
 const LAMP = "#ffd479";
 /** 玩家摆上去的物件：与预置物同形不同色，一眼能分清"这是你放的" */
 const PLAYER = "#7aa2ff";
+
+/** 这些终止原因意味着"光停在某一格"，末段要沿穿行方向补一格把折线接到那格格心 */
+const ENDS_AT_CELL: ReadonlySet<BeamEndReason> = new Set<BeamEndReason>([
+  "target",
+  "wall",
+  "slit",
+  "prism",
+]);
 
 export function createViewport(
   canvas: HTMLCanvasElement,
@@ -223,17 +233,27 @@ export function drawScene(v: Viewport, level: Level, opts?: DrawOptions): void {
     ctx.stroke();
   }
 
-  // 判定光束：每段一条折线，按颜色上笔（首末格心连线；格心判定见 docs/03 §2）
+  // 判定光束：一条连续折线，按颜色上笔。
+  //
+  // 段口径见 docs/03 §2：每段 cells **含**起点格、**不含**终点格，所以拐角格（镜面/棱镜）
+  // 是下一段的起点 —— 必须把每段的每格都 lineTo，拐角才是格心顶点；只连"段首段尾"
+  // 会让 90° 反射画成斜弦、两端各悬空一格。末段还要沿 dir 补一格接到终止格（靶/墙/狭缝/棱镜）。
   for (const beam of opts?.beams ?? []) {
     if (beam.segments.length === 0) continue;
+    const first = beam.segments[0]?.cells[0];
+    if (!first) continue;
     ctx.strokeStyle = BEAM_HEX[beam.color];
     ctx.lineWidth = Math.max(2, t * 0.14);
     ctx.beginPath();
-    const first = beam.segments[0]?.cells[0];
-    if (first) ctx.moveTo(cx(first), cy(first));
+    ctx.moveTo(cx(first), cy(first));
     for (const seg of beam.segments) {
-      const end = seg.cells[seg.cells.length - 1];
-      if (end) ctx.lineTo(cx(end), cy(end));
+      for (const cell of seg.cells) ctx.lineTo(cx(cell), cy(cell));
+    }
+    const last = beam.segments[beam.segments.length - 1];
+    const tail = last?.cells[last.cells.length - 1];
+    if (tail && ENDS_AT_CELL.has(beam.endReason)) {
+      const [dx, dy] = DIR_VECTOR[last.dir];
+      ctx.lineTo(cx({ x: tail.x + dx, y: tail.y + dy }), cy({ x: tail.x + dx, y: tail.y + dy }));
     }
     ctx.stroke();
   }

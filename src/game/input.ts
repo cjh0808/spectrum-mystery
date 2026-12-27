@@ -31,6 +31,15 @@ export function attachInput(canvas: HTMLCanvasElement, hooks: InputHooks): () =>
 
   const onPointerDown = (event: PointerEvent): void => {
     down = { id: event.pointerId, x: event.clientX, y: event.clientY, at: now() };
+    // 抓住指针：按在画布内、在画布外松手时也能收到 pointerup，
+    // 否则 down 会残留到下一次按下，可能错配成一次幻影点击
+    if (typeof canvas.setPointerCapture === "function") {
+      try {
+        canvas.setPointerCapture(event.pointerId);
+      } catch {
+        // 指针已失效等情况下浏览器会抛，忽略即可（不影响正常点击）
+      }
+    }
   };
 
   const onPointerUp = (event: PointerEvent): void => {
@@ -50,13 +59,19 @@ export function attachInput(canvas: HTMLCanvasElement, hooks: InputHooks): () =>
     down = null;
   };
 
+  const onLostCapture = (): void => {
+    down = null;
+  };
+
   canvas.addEventListener("pointerdown", onPointerDown);
   canvas.addEventListener("pointerup", onPointerUp);
   canvas.addEventListener("pointercancel", onPointerCancel);
+  canvas.addEventListener("lostpointercapture", onLostCapture);
 
   return () => {
     canvas.removeEventListener("pointerdown", onPointerDown);
     canvas.removeEventListener("pointerup", onPointerUp);
     canvas.removeEventListener("pointercancel", onPointerCancel);
+    canvas.removeEventListener("lostpointercapture", onLostCapture);
   };
 }

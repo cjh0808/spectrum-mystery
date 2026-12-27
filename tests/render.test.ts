@@ -217,7 +217,7 @@ describe("drawScene", () => {
     ).toBe(true);
   });
 
-  it("传了 beams 就按颜色画折线：首格 moveTo、末格 lineTo、段少不报错", () => {
+  it("传了 beams 就按颜色画折线：首格 moveTo、拐角格心成顶点、末段接到终止格", () => {
     const { canvas, ops } = fakeCanvas();
     const v = createViewport(canvas, LEVEL);
     const t = v.tile();
@@ -226,8 +226,12 @@ describe("drawScene", () => {
       beams: [
         {
           color: "red",
-          segments: [{ dir: 0, cells: [{ x: 1, y: 4 }, { x: 2, y: 4 }] }],
-          endReason: "wall",
+          // 段口径：每段含起点格、不含终点格 —— 拐角格 (4,4) 是第二段的起点
+          segments: [
+            { dir: 0, cells: [{ x: 1, y: 4 }, { x: 2, y: 4 }, { x: 3, y: 4 }] },
+            { dir: 1, cells: [{ x: 4, y: 4 }, { x: 4, y: 5 }] },
+          ],
+          endReason: "target",
         },
         { color: "blue", segments: [], endReason: "beam-cap" },
       ],
@@ -237,16 +241,22 @@ describe("drawScene", () => {
       o.y + (y + 0.5) * t,
     ];
     const [sx, sy] = center(1, 4);
-    const [ex, ey] = center(2, 4);
+    expect(
+      ops.some((op) => op.name === "moveTo" && near(op.args[0], sx) && near(op.args[1], sy)),
+    ).toBe(true);
     expect(
       ops.some((op) => op.name === "stroke" && op.strokeStyle === "#ff4d4d"),
     ).toBe(true);
-    expect(ops.some((op) => op.name === "moveTo" && near(op.args[0], sx) && near(op.args[1], sy))).toBe(
-      true,
-    );
-    expect(ops.some((op) => op.name === "lineTo" && near(op.args[0], ex) && near(op.args[1], ey))).toBe(
-      true,
-    );
+    // 拐角：镜面格 (4,4) 的格心必须是折线顶点（否则 90° 反射会被画成斜弦）
+    const [cx4, cy4] = center(4, 4);
+    expect(
+      ops.some((op) => op.name === "lineTo" && near(op.args[0], cx4) && near(op.args[1], cy4)),
+    ).toBe(true);
+    // 终止格：末段沿 dir 再补一格到靶 (4,6)
+    const [tx, ty] = center(4, 6);
+    expect(
+      ops.some((op) => op.name === "lineTo" && near(op.args[0], tx) && near(op.args[1], ty)),
+    ).toBe(true);
     // 空 segments 的束不该产生任何笔触
     expect(ops.some((op) => op.name === "stroke" && op.strokeStyle === "#4da6ff")).toBe(false);
   });

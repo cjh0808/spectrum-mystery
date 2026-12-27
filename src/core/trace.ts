@@ -218,12 +218,6 @@ export function trace(
       }
       visited.add(visitKey);
 
-      if (bounces > maxBounces) {
-        finishBeam(color, segments, dir, segCells, "budget", segCells.length > 0);
-        ended = true;
-        break;
-      }
-
       if (globalSteps >= TRACE_STEPS) {
         finishBeam(color, segments, dir, segCells, "budget", segCells.length > 0);
         ended = true;
@@ -264,6 +258,13 @@ export function trace(
             // Parallel pass-through on "—" or "|": no bounce, no segment break.
             cell = next;
             continue;
+          }
+          // 反射次数上限在"真要反射"之前判：上限 24 就只允许 24 次，第 25 次不执行
+          if (bounces >= maxBounces) {
+            const cellsBeforeMirror = segCells.slice(0, -1);
+            finishBeam(color, segments, dir, cellsBeforeMirror, "budget", true);
+            ended = true;
+            break;
           }
           const cellsBeforeMirror = segCells.slice(0, -1);
           segments.push({ dir, cells: cellsBeforeMirror });
