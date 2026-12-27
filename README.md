@@ -3,6 +3,13 @@
 > 乐信圣文比赛第二件参赛作品。独立工作区、独立对话、独立仓库。
 > 姊妹作品《拾光旅馆》在 `..\2027.1.31截止\`，那边不动。
 
+## 在线试玩
+
+**https://cjh0808.github.io/spectrum-mystery/** （仓库 https://github.com/cjh0808/spectrum-mystery）
+
+推 `main` 即自动构建发布：`npm ci → npm test → vite build → GitHub Pages`，
+流水线见 `.github/workflows/deploy.yml`，Pages 的 Source 必须选 **GitHub Actions**。
+
 ## 一句话概念
 
 > 一束光穿过老屋的窗、镜和棱镜，你要把它送到该亮的地方——用最少的镜片，让指定的颜色落到指定的光斑上。
@@ -100,4 +107,7 @@ npm run preview    # http://127.0.0.1:5311 预览构建产物
 - 2026-12-26：可玩原型接上（`src/game/play.ts` + `src/game/input.ts` + `src/main.ts`）：底部工具条选件、点空格摆放、点已有件转 45°、
   窗内双击回收（净步数不涨）、步数与 par 实时结算；`tests/play.test.ts` 用 `tap` 把 50 关 solution 一比一重放当回归闸。
 - 2026-12-26：验收闸收紧：15 个测试文件 **127 tests** 全绿；`npm run produce` 在产出不全或未达设计意图时**拒绝落盘**（不再半成品覆盖已提交关卡）。
-- 下一步：模型分配表（等厂商清单 + API）；长链构造 / 狭缝契约改造 / 双光源三件 backlog；美术与 UI。
+- 2026-12-26：模型分配表锁表 v1.0（`docs/05`），按表派发后续 subagent。
+- 2026-12-27：**部署上线**：代码推到 `github.com/cjh0808/spectrum-mystery`，GitHub Pages（Source = GitHub Actions）
+  自动构建发布，线上 <https://cjh0808.github.io/spectrum-mystery/>；线上实测点击 1-1 = 3 步 = par 最优解。
+- 下一步：长链构造 / 狭缝契约改造 / 双光源三件 backlog；美术与 UI；50 关人工审（用户上手玩）。
